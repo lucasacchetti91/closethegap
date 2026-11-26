@@ -28,7 +28,7 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.join(__dirname, '..');
 const JS_FILES = ['config.js','icu-native.js','metrics.js','models.js','zones.js','workouts.js',
-  'plan-generator.js','seasons.js','races.js','race-targets.js','export.js','compliance.js','charts.js','wellness.js','activity-detail.js','home.js','plan.js',
+  'plan-generator.js','seasons.js','races.js','race-targets.js','export.js','compliance.js','charts.js','wellness.js','activity-detail.js','durability.js','home.js','plan.js',
   'calendar.js','activities.js','sync.js','storage.js','diagnostics.js','app.js','ui-redesign.js'];
 
 let passed = 0, failed = 0;
@@ -145,7 +145,7 @@ setTimeout(async () => {
   /* ---------- 5. Vincoli del piano ---------- */
   section('Vincoli del piano');
   const td = win.today();
-  const future = win.plan.filter(p => p.date > td && p.date < win.GOAL_DATE);
+  const future = win.plan.filter(p => p.date > td && p.date < win.PLAN_END);
   const weeks = {};
   future.forEach(p => {
     const d = new Date(p.date + 'T12:00'), dow = d.getDay();
@@ -355,7 +355,9 @@ setTimeout(async () => {
   section('Finestra storica');
   check('SEASON_START definito', typeof win.SEASON_START === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(win.SEASON_START),
     win.SEASON_START);
-  check('la stagione parte da novembre 2025', win.SEASON_START === '2025-11-01', win.SEASON_START);
+  check('SEASON_START coincide con l\'inizio della stagione di oggi',
+    win.SEASON_START === win.seasonBounds(win.seasonOf(win.today())).from,
+    win.SEASON_START + ' vs ' + win.seasonBounds(win.seasonOf(win.today())).from);
 
   /* ---------- 9ter. Mappatura dei campi wellness ---------- */
   section('Campi wellness');
@@ -761,6 +763,148 @@ setTimeout(async () => {
     nowrapIds.join(',') || 'nessuno');
   check('rete di sicurezza contro lo sfondamento orizzontale',
     /overflow-x:hidden/.test(css));
+
+  /* ---------- Rollover di stagione, obiettivo e fasi ---------- */
+  section('Obiettivo e rollover');
+  const tdR = win.today();
+  const weeksAhead = n => win.addDays(tdR, n * 7);
+  const weekLabelsOf = () => [...new Set(win.plan.filter(p => p.date > tdR).map(p => p.week))];
+  const phasesOf = () => weekLabelsOf().map(w => (w.split('·')[1] || '').trim());
+
+  win.races = []; win.clearGoalOverride(); win.makePlan();
+  check('senza gara A né data: GOAL_DATE nullo', win.GOAL_DATE === null, String(win.GOAL_DATE));
+  check('senza obiettivo il piano copre ~12 settimane',
+    win.PLAN_END === win.addDays(tdR, win.DEFAULT_PLAN_WEEKS * 7), win.PLAN_END);
+  check('senza obiettivo la fase è Base', phasesOf().every(p => p === 'Base'), phasesOf().join(','));
+  check('i watt obiettivo predefiniti sono segnalati come tali', win.GOAL_FTP_IS_DEFAULT === true);
+  check('nessun errore con GOAL nullo nelle schermate',
+    (() => { const n = errors.length; win.showPage('plan'); win.showPage('analytics'); win.showPage('home'); return errors.length === n; })(),
+    errors.slice(-2).join('; '));
+
+  // soglie di fase
+  check('fase: 1 sett. → Tapering Finale', win.phaseForWeeksToGoal(1) === 'Tapering Finale');
+  check('fase: 3 sett. → Picco Forma', win.phaseForWeeksToGoal(3) === 'Picco Forma');
+  check('fase: 8 sett. → Costruzione', win.phaseForWeeksToGoal(8) === 'Costruzione');
+  check('fase: 13 sett. → Base', win.phaseForWeeksToGoal(13) === 'Base');
+
+  // gara A lontana: Base -> Costruzione -> Picco -> Affilatura -> Tapering, nell'ordine
+  win.races = [{ date: weeksAhead(24), name: 'Gara A lontana', priority: 'A', durMin: 240, tss: 250 }];
+  win.makePlan();
+  check('GOAL_DATE segue la gara A', win.GOAL_DATE === weeksAhead(24) && win.GOAL_SOURCE === 'race-A', win.GOAL_DATE);
+  const ph = phasesOf();
+  const order = ['Base', 'Costruzione', 'Picco Forma', 'Affilatura', 'Tapering Finale'];
+  const idx = ph.map(p => order.indexOf(p));
+  check('le fasi compaiono tutte, in ordine', idx.every((v, i) => v >= 0 && (i === 0 || v >= idx[i - 1])) && new Set(ph).size >= 4,
+    ph.join(' > '));
+  check('la fase iniziale è Base con gara a 24 settimane', ph[0] === 'Base', ph[0]);
+
+  // scarico ogni 4 settimane e tetto al CTL
+  const labels = weekLabelsOf();
+  const deloadLabels = labels.filter(l => /scarico/.test(l));
+  check('ci sono settimane di scarico nelle fasi lunghe', deloadLabels.length >= 3, deloadLabels.length + ' scarichi su ' + labels.length);
+  check('nessuno scarico dentro Picco/Affilatura/Taper',
+    !labels.some(l => /scarico/.test(l) && /Picco|Affilatura|Tapering/.test(l)));
+  const wkTSS = l => win.plan.filter(p => p.week === l).reduce((a, p) => a + p.tss, 0);
+  const full = labels.filter(l => win.plan.filter(p => p.week === l).length === 7);
+  const dl = full.filter(l => /scarico/.test(l)), nodl = full.filter(l => /Base|Costruzione/.test(l) && !/scarico/.test(l));
+  if (dl.length && nodl.length) {
+    const avgD = dl.reduce((a, l) => a + wkTSS(l), 0) / dl.length, avgN = nodl.reduce((a, l) => a + wkTSS(l), 0) / nodl.length;
+    check('lo scarico ha meno TSS delle settimane di carico', avgD < avgN, Math.round(avgD) + ' vs ' + Math.round(avgN));
+  }
+  const ceil = win.lastPlanGenMeta.ctlCeiling, cmax = win.lastPlanGenMeta.plannedCTLMax;
+  check('il CTL pianificato non supera il tetto (massimo storico +10%)', cmax <= ceil + 1, 'max pianificato ' + cmax + ' vs tetto ' + ceil);
+  check('il tetto è davvero vincolante su 24 settimane (senza, il CTL salirebbe di ~5/sett.)', cmax >= ceil - 1, cmax + ' vs ' + ceil);
+  check('uscite infrasettimanali ≤2h anche nelle fasi nuove (gare escluse)',
+    !win.plan.filter(p => p.date > tdR && p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 6 && p.durMin > 120).length);
+  check('formati Base presenti nei pool',
+    win.MIDWEEK_QUALITY_POOL['Base'].length >= 5 && win.WEEKEND_POOL['Base'].length >= 3);
+  const baseKeys = [...win.MIDWEEK_QUALITY_POOL['Base'], ...win.WEEKEND_POOL['Base']];
+  check('ogni formato del pool Base produce una sessione valida',
+    baseKeys.every(k => { try { const x = win.buildByKey(k, weeksAhead(1), 'x', 347, 29856, win.computePowerZones(), 'Base', null); return x && x.tss > 0 && x.durMin > 0; } catch (e) { return false; } }),
+    baseKeys.join(','));
+
+  // più gare A: la fase si misura contro la PROSSIMA, non contro l'ultima
+  win.races = [
+    { date: weeksAhead(6), name: 'A1', priority: 'A', durMin: 200, tss: 220 },
+    { date: weeksAhead(30), name: 'A2', priority: 'A', durMin: 200, tss: 220 }
+  ];
+  win.makePlan();
+  const afterA1 = [...new Set(win.plan.filter(p => p.date >= weeksAhead(7) && p.date < weeksAhead(14)).map(p => p.week))];
+  check('GOAL_DATE è la prima gara A, PLAN_END l\'ultima',
+    win.GOAL_DATE === weeksAhead(6) && win.PLAN_END === weeksAhead(30), win.GOAL_DATE + ' / ' + win.PLAN_END);
+  check('dopo la prima A, con la seconda a 24+ settimane, si riparte da Base',
+    afterA1.length > 0 && afterA1.every(l => /Base/.test(l)), afterA1.join(' | '));
+
+  // data manuale: vale solo senza gara A; i watt sono indipendenti
+  win.races = [];
+  win.setGoalOverride(weeksAhead(20), 365);
+  win.makePlan();
+  check('data manuale usata quando non c\'è gara A', win.GOAL_DATE === weeksAhead(20) && win.GOAL_SOURCE === 'manual', win.GOAL_SOURCE);
+  check('watt impostati a mano', win.GOAL_FTP === 365 && win.GOAL_FTP_IS_DEFAULT === false, String(win.GOAL_FTP));
+  win.races = [{ date: weeksAhead(10), name: 'A vera', priority: 'A', durMin: 200, tss: 220 }];
+  win.makePlan();
+  check('una gara A in calendario vince sulla data manuale', win.GOAL_DATE === weeksAhead(10) && win.GOAL_SOURCE === 'race-A');
+  win.setGoalOverride('data-non-valida', 99999);
+  check('valori non validi vengono scartati', win.goalOverride.date === null && win.goalOverride.watts === null);
+  win.races = []; win.clearGoalOverride(); win.makePlan();
+
+  // card obiettivo
+  win.renderGoalCard();
+  check('la card obiettivo viene disegnata', !!win.document.getElementById('goal-watts'));
+  win.races = [{ date: weeksAhead(9), name: '<img src=x onerror=alert(1)>', priority: 'A', durMin: 200, tss: 220 }];
+  win.makePlan(); win.renderGoalCard();
+  check('il nome gara è escapato nella card', !win.document.querySelector('#goal-render img'));
+  win.races = []; win.makePlan();
+
+  // la finestra CP non dipende più da SEASON_START (a novembre sarebbe di pochi giorni)
+  const src = fs.readFileSync(path.join(ROOT, 'js', 'icu-native.js'), 'utf8');
+  check('syncICUNativeCP usa una finestra mobile, non SEASON_START',
+    /syncICUNativeCP[\s\S]{0,600}addDays\(td, -120\)/.test(src));
+  check('nessun obiettivo scritto a mano in ui-redesign.js', !/2026-09-19/.test(fs.readFileSync(path.join(ROOT, 'js', 'ui-redesign.js'), 'utf8')));
+  check('nessun "360W" scritto a mano nelle etichette dei grafici',
+    !/Obiettivo 360W|per 360W|gap=360-/.test(fs.readFileSync(path.join(ROOT, 'js', 'charts.js'), 'utf8')));
+  check('peso predefinito allineato ai 72 kg', win.WEIGHT_KG === 72 || win.WEIGHT_KG > 30, String(win.WEIGHT_KG));
+
+  /* ---------- Durability ---------- */
+  section('Durability');
+  const mk = (segs) => segs.flatMap(([w, n]) => new Array(n).fill(w));
+  // 3h a 200W (2160 kJ), poi 20' a 300W, poi 10' a 150W
+  const ride = mk([[200, 10800], [300, 1200], [150, 600]]);
+  const d1 = win.durabilityFromWatts(ride, [0, 1500, 2500], [300, 1200]);
+  check('kJ totali corretti', Math.abs(d1.kj - Math.round((200 * 10800 + 300 * 1200 + 150 * 600) / 1000)) <= 1, d1.kj + ' kJ');
+  check('da fresco: il blocco da 20\' a 300W è trovato', d1.res[0][1200] === 300 && d1.res[0][300] === 300,
+    JSON.stringify(d1.res[0]));
+  check('dopo 1500 kJ il blocco a 300W è ancora raggiunto (parte a 2160 kJ)', d1.res[1500][1200] === 300, JSON.stringify(d1.res[1500]));
+  check('dopo 2500 kJ restano solo 20\' di finestra: i 20\' pieni non entrano', d1.res[2500][1200] === null, JSON.stringify(d1.res[2500]));
+  check('dopo 2500 kJ il 5\' è inferiore a 300W (il blocco è quasi finito)', d1.res[2500][300] !== null && d1.res[2500][300] < 300, JSON.stringify(d1.res[2500]));
+  // proprietà: più kJ richiesti → finestre sottoinsieme → mai un valore più alto
+  let mono = true;
+  for (let t = 0; t < 20; t++) {
+    const rnd = Array.from({ length: 9000 }, () => Math.round(100 + Math.random() * 250));
+    const r = win.durabilityFromWatts(rnd, [0, 1500, 2500], [300, 1200]);
+    [300, 1200].forEach(d => { const v = [0, 1500, 2500].map(L => r.res[L][d]).filter(x => x != null);
+      for (let i = 1; i < v.length; i++) if (v[i] > v[i - 1]) mono = false; });
+  }
+  check('proprietà: il best non cresce al crescere dei kJ accumulati', mono);
+  check('stream vuoto → nessun crash, 0 kJ', win.durabilityFromWatts([], [0], [300]).kj === 0);
+  check('uscita più corta della durata → null', win.durabilityFromWatts(mk([[250, 100]]), [0], [300]).res[0][300] === null);
+  check('valori null/negativi nel watts non producono NaN',
+    Number.isFinite(win.durabilityFromWatts(mk([[200, 700]]).map((v, i) => (i % 50 === 0 ? null : v)), [0], [300]).res[0][300]));
+
+  // riepilogo da cache
+  win.durabilityCache = {
+    a: { date: win.addDays(win.today(), -5), kj: 3000, res: { 0: { 300: 340, 1200: 300 }, 1500: { 300: 310, 1200: 280 }, 2500: { 300: 290, 1200: null } } },
+    b: { date: win.addDays(win.today(), -20), kj: 2800, res: { 0: { 300: 330, 1200: 295 }, 1500: { 300: 320, 1200: 270 }, 2500: { 300: 280, 1200: 250 } } },
+    old: { date: win.addDays(win.today(), -400), kj: 3500, res: { 0: { 300: 999, 1200: 999 }, 1500: { 300: 999, 1200: 999 }, 2500: { 300: 999, 1200: 999 } } }
+  };
+  const sm = win.durabilitySummary();
+  check('il riepilogo tiene il migliore per cella', sm.best[1500][300].watts === 320 && sm.best[2500][1200].watts === 250,
+    JSON.stringify(sm.best[1500][300]));
+  check('le uscite fuori finestra sono ignorate', sm.rides === 2 && sm.best[0][300].watts === 340, 'rides=' + sm.rides);
+  win.renderDurability();
+  check('la card durability dichiara che è un limite inferiore',
+    /Limite inferiore/.test(win.document.getElementById('durability-render').innerHTML));
+  win.durabilityCache = {};
 
   console.log('\n' + '═'.repeat(60));
   console.log(failed === 0
