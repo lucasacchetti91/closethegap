@@ -560,25 +560,160 @@ function buildRaceSpecificSession(date, week, CP, pz, raceProfile) {
    rientrerebbe nel tetto infrasettimanale, ma e' un lavoro lungo e
    continuo, e la tua preferenza e' di fare i lavori lunghi nel giro
    del sabato. */
+/* ------------------------------------------------------------
+   STRUTTURA DELLA SETTIMANA (vincoli dichiarati da te)
+     Lun-Ven: 2-3 uscite da massimo 90'
+       Mar  qualita' BREVE e intensa (VO2max, 30/15, 5x5): niente
+            lavori a ritmo infrasettimanali
+       Gio  Z2 con sprint (10s / 20s / 30s a rotazione)
+       Ven  Z2 facile, solo se hai impostato 3 uscite feriali
+     Dom: una sola uscita lunga da 2h30-4h, dove finiscono soglia,
+          sweet spot, over-under e durability.
+   ------------------------------------------------------------ */
+var WEEKDAY_MAX_MIN = 90;
+
+/* Martedi': solo formati brevi e intensi, tutti sotto i 90'. */
 var MIDWEEK_QUALITY_POOL = {
-  /* Base: intensita' moderata (sweet spot, progressivi, forza a bassa
-     cadenza) e un solo formato ad alta intensita' per non perdere del
-     tutto lo stimolo VO2max: azzerarlo per mesi e' una scelta, non un
-     default. */
-  'Base':          ['sweetspot','progressive','torque','overunder','seiler4x8','pyramid'],
-  'Costruzione':   ['seiler4x8','overunder','ronnestad','progressive','sweetspot','eight3','pyramid','bossi','ronnestad4020','sprints','torque','fivex5fast'],
-  'Picco Forma':   ['seiler4x8','raceattacks','norwegian4x4','ronnestad4020','fivex5fast','pyramid','eight3','bossi','sprints','ronnestad','overunder','wprime'],
-  'Affilatura':    ['fivex5fast','raceattacks','norwegian4x4','sprints','ronnestad','wprime'],
-  'Tapering Finale':['fivex5fast','sprints','sweetspot']
+  'Base':           ['norwegian4x4','pyramid','ronnestad','fivex5fast','bossi'],
+  'Costruzione':    ['ronnestad','eight3','norwegian4x4','bossi','ronnestad4020','fivex5fast','pyramid'],
+  'Picco Forma':    ['raceattacks','norwegian4x4','ronnestad4020','fivex5fast','wprime','eight3','bossi'],
+  'Affilatura':     ['fivex5fast','raceattacks','norwegian4x4','wprime'],
+  'Tapering Finale':['fivex5fast','sprints']
 };
 
+/* Domenica: i lavori a ritmo e la durability. I formati piu' corti
+   delle 2h30 vengono allungati con Z2 PRIMA della parte di lavoro
+   (vedi toLongRide): cosi' ogni lavoro a ritmo e' anche un lavoro di
+   durability, perche' arriva con i kJ gia' spesi. */
 var WEEKEND_POOL = {
-  'Base':          ['z2base','sweetspotlong','durability','z2base','z2sprints'],
-  'Costruzione':   ['longthreshold','durability','z2sprints','seiler4x16','sweetspotlong'],
-  'Picco Forma':   ['durability','racesim','longthreshold','z2sprints','seiler4x16'],
-  'Affilatura':    ['longthreshold','durability'],
+  'Base':           ['z2base','sweetspotlong','z2sprints','torque','durability','progressive'],
+  'Costruzione':    ['longthreshold','durability','seiler4x16','overunder','sweetspotlong','progressive','seiler4x8'],
+  'Picco Forma':    ['durability','racesim','longthreshold','seiler4x16','overunder'],
+  'Affilatura':     ['longthreshold','durability'],
   'Tapering Finale':['z2long']
 };
+
+/* Giovedi': Z2 con sprint. Fasi di scarico e taper usano solo la
+   variante leggera. */
+var LIT_SPRINT_POOL = {
+  'Base':           ['lit10','lit20','lit30'],
+  'Costruzione':    ['lit10','lit20','lit30'],
+  'Picco Forma':    ['lit10','lit20','lit30'],
+  'Affilatura':     ['lit10'],
+  'Tapering Finale':['lit10']
+};
+
+/* Venerdi' (terza uscita feriale): solo bassa intensita', ma non
+   sempre identica. */
+var EASY_POOL = ['z2easy','z2cadence','z2easy','z2cadence'];
+
+/* Durata dell'uscita lunga per fase (minuti). Ruota dentro la fase. */
+var LONG_RIDE_MIN = {
+  'Base':           [150, 180, 165],
+  'Costruzione':    [180, 210, 240],
+  'Picco Forma':    [210, 240, 195],
+  'Affilatura':     [150],
+  'Tapering Finale':[90]
+};
+
+/* Allunga una sessione fino a `targetMin` aggiungendo Z2 dopo il
+   riscaldamento, cioe' PRIMA della parte di lavoro. Il TSS viene
+   ricalcolato dai blocchi, non stimato. */
+function toLongRide(session, targetMin, CP, pz) {
+  if (!session || !session.blocks || session.durMin >= targetMin) return session;
+  var add = Math.round(targetMin - session.durMin);
+  var blocks = session.blocks.slice();
+  var at = (blocks.length && blocks[0].l === 'WU') ? 1 : 0;
+  blocks.splice(at, 0, {z:2, l:'Z2', lo:55, hi:75, d:add});
+  var z2 = pz[1];
+  var desc = 'Prima ' + add + '\' in Z2 (' + z2.lo + '-' + z2.hi + 'W), poi il lavoro sotto: arriva con i kJ gia\' spesi, quindi conta anche come durability. ' + (session.desc || '');
+  var out = finishSession(session.date, session.week, session.name + ' (lungo ' + Math.round(targetMin/60*10)/10 + 'h)',
+                          session.type, blocks, CP, desc, session.method);
+  return out;
+}
+
+/* ---------- Z2 con sprint (giovedi') ----------
+   Riferimento: Almquist, Rønnestad et al. (Front Physiol 2020; MSSE
+   2021): sprint da 30s inseriti in uscite a bassa intensita' hanno
+   migliorato sprint e potenza breve senza peggiorare il recupero. Le
+   varianti da 10s e 20s NON sono state testate in quegli studi: sono
+   un'estrapolazione ragionevole (costo metabolico minore). */
+function buildLitSprints(date, week, CP, Wp, pz, phase, variant) {
+  var pdm = pdmModel();
+  var z2 = pz[1];
+  var light = (phase === 'Affilatura' || phase === 'Tapering Finale');
+  var total = WEEKDAY_MAX_MIN;
+  var blocks = [], desc, name, n, sec, target;
+
+  if (variant === 'lit30') {
+    target = predictedPower(30);
+    blocks.push(wuBlock(CP, 20));
+    for (var s = 0; s < 3; s++) {
+      for (var r = 0; r < 3; r++) {
+        blocks.push({z:7, l:'30s', lo:Math.round(target/CP*100)-10, hi:Math.round(target/CP*100), d:0.5});
+        if (r < 2) blocks.push({z:1, l:'Rec', lo:40, hi:55, d:4});
+      }
+      if (s < 2) blocks.push({z:2, l:'Z2', lo:55, hi:75, d:10});
+    }
+    var used = blocks.reduce(function(a,b){ return a+b.d; }, 0);
+    blocks.push({z:2, l:'Z2', lo:55, hi:75, d:Math.max(0, Math.floor(total - 10 - used))});
+    blocks.push(cdBlock(CP, 10));
+    name = 'Z2 + 3x3x30s';
+    desc = 'WU 20\', poi 3 serie da 3 sprint di 30s ALL-OUT (riferimento ~' + target + 'W dal tuo modello), ' +
+      '4\' facili fra uno sprint e l\'altro, 10\' in Z2 fra le serie, poi Z2 (' + z2.lo + '-' + z2.hi + 'W) fino a fine uscita. ' +
+      'Protocollo di Almquist/Rønnestad. E\' una seduta DURA anche se il resto e\' Z2: non metterla il giorno prima di un lavoro chiave.';
+    return finishSession(date, week, name, 'z6', blocks, CP, desc, 'lit30');
+  }
+
+  if (variant === 'lit20') { sec = 20; n = light ? 4 : 6; target = predictedPower(20); }
+  else { sec = 10; n = light ? 5 : 8; target = Math.round((pdm.Pmax || CP * 3) * 0.92); }
+  var sprintMin = sec / 60;
+  var chunk = Math.max(4, Math.floor((total - 25 - n * sprintMin) / n));
+  blocks.push(wuBlock(CP, 15));
+  for (var i = 0; i < n; i++) {
+    blocks.push({z:2, l:'Z2', lo:55, hi:75, d:chunk});
+    blocks.push({z:7, l:sec + 's', lo:Math.round(target/CP*100)-12, hi:Math.round(target/CP*100), d:sprintMin});
+  }
+  var used2 = blocks.reduce(function(a,b){ return a+b.d; }, 0);
+  var tail = Math.floor(total - 10 - used2);
+  if (tail > 0) blocks.push({z:2, l:'Z2', lo:55, hi:75, d:tail});
+  blocks.push(cdBlock(CP, 10));
+  name = 'Z2 + ' + n + 'x' + sec + 's';
+  desc = total + '\' in Z2 (' + z2.lo + '-' + z2.hi + 'W) con ' + n + ' sprint da ' + sec + 's ALL-OUT (riferimento ~' + target + 'W), uno ogni ~' + chunk + '\'. ' +
+    (sec === 10 ? 'Lavoro neuromuscolare: lancia lo sprint da velocita\' moderata, rapporto duro. '
+                : 'Piu\' lattacido del 10s: se l\'ultimo cala oltre il 10% fermati. ') +
+    'Fra uno sprint e l\'altro torna subito in Z2.';
+  return finishSession(date, week, name, 'z6', blocks, CP, desc, variant);
+}
+
+/* Z2 con blocchi di cadenza alta: stessa intensita', stimolo diverso. */
+function buildZ2Cadence(date, week, CP, pz, durMin) {
+  var z2 = pz[1];
+  var blocks = [wuBlock(CP, 10)];
+  var reps = 5;
+  var chunk = Math.max(4, Math.floor((durMin - 20 - reps * 3) / reps));
+  for (var i = 0; i < reps; i++) {
+    blocks.push({z:2, l:'Z2', lo:55, hi:75, d:chunk});
+    blocks.push({z:2, l:'105-110rpm', lo:60, hi:72, d:3});
+  }
+  blocks.push(cdBlock(CP, 10));
+  var desc = 'Z2 (' + z2.lo + '-' + z2.hi + 'W) con ' + reps + ' blocchi da 3\' a 105-110 rpm alla stessa potenza. ' +
+    'Bassa intensita\': se il cuore sale, abbassa i watt, non la cadenza.';
+  return finishSession(date, week, 'Z2 cadenza alta', 'z2', blocks, CP, desc, 'z2cadence');
+}
+
+/* Sceglie dal pool evitando i formati usati di recente (`avoid`).
+   Parte dalla posizione di rotazione e prende il primo non escluso;
+   se sono tutti esclusi, ripiega sulla rotazione semplice. */
+function pickNoRepeat(list, weekIdx, avoid) {
+  if (!list || !list.length) return null;
+  avoid = avoid || [];
+  for (var i = 0; i < list.length; i++) {
+    var k = list[(weekIdx + i) % list.length];
+    if (avoid.indexOf(k) < 0) return k;
+  }
+  return list[weekIdx % list.length];
+}
 
 function buildByKey(key, date, week, CP, Wp, pz, phase, raceProfile) {
   switch(key) {
@@ -606,6 +741,11 @@ function buildByKey(key, date, week, CP, Wp, pz, phase, raceProfile) {
     case 'racesim':       return buildRaceSpecificSession(date, week, CP, pz, raceProfile);
     case 'z2long':        return buildZ2Simple(date, week, CP, pz, 90, 'Z2 Lungo leggero');
     case 'z2base':        return buildZ2Simple(date, week, CP, pz, 150, 'Z2 Lungo base');
+    case 'lit10':
+    case 'lit20':
+    case 'lit30':         return buildLitSprints(date, week, CP, Wp, pz, phase, key);
+    case 'z2easy':        return buildZ2Simple(date, week, CP, pz, 75, 'Z2 Facile');
+    case 'z2cadence':     return buildZ2Cadence(date, week, CP, pz, 75);
     default:              return buildZ2Simple(date, week, CP, pz, 75, 'Z2 Aerobico');
   }
 }

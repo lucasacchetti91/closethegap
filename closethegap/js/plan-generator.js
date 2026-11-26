@@ -59,6 +59,25 @@ var GOAL_FTP = 360;           // sovrascritto da resolveGoalDate()
 var GOAL_FTP_IS_DEFAULT = true;
 var PLAN_END = null;
 
+/* Disponibilita' settimanale: uscite feriali (2 o 3, max 90' l'una) +
+   una lunga la domenica. Impostabile dalla tab Piano. */
+var AVAIL_STORE_KEY = 'ctg_availability_v1';
+var WEEKDAY_RIDES = 3;
+function loadAvailability() {
+  try {
+    var a = JSON.parse(localStorage.getItem(AVAIL_STORE_KEY) || 'null');
+    if (a && (a.weekdayRides === 2 || a.weekdayRides === 3)) WEEKDAY_RIDES = a.weekdayRides;
+  } catch (e) {}
+  return WEEKDAY_RIDES;
+}
+function setWeekdayRides(n) {
+  n = parseInt(n, 10);
+  if (n !== 2 && n !== 3) return WEEKDAY_RIDES;
+  WEEKDAY_RIDES = n;
+  try { localStorage.setItem(AVAIL_STORE_KEY, JSON.stringify({weekdayRides: n})); } catch (e) {}
+  return WEEKDAY_RIDES;
+}
+
 function loadGoalOverride() {
   try {
     var raw = localStorage.getItem(GOAL_STORE_KEY);
@@ -271,6 +290,10 @@ function generateFuturePlan(fromDate, toDateExclusive) {
   var ctlCeiling = Math.max(histPeak, pmc.ctl, 20) * 1.10;
 
   var plannedCTLMax = projectedCTL;
+  var hoursCapped = false;
+  /* Formati usati di recente per ogni slot, per non ripeterli. */
+  var recent = {tue: [], thu: [], fri: [], sun: []};
+  function remember(slot, key) { recent[slot].push(key); if (recent[slot].length > 2) recent[slot].shift(); }
   var sessions = [];
   var cur = fromDate;
   var weekNum = 1;
@@ -307,19 +330,16 @@ function generateFuturePlan(fromDate, toDateExclusive) {
     else if (isDeload) ctlDelta = -2;
     else ctlDelta = Math.max(0, Math.min(rampRate, ctlCeiling - projectedCTL));
     projectedCTL = Math.max(10, projectedCTL + ctlDelta);
-    if (projectedCTL > plannedCTLMax) plannedCTLMax = projectedCTL;
     var weeklyTSS = Math.round(projectedCTL * 7 * (phase==='Tapering Finale'?0.55:phase==='Affilatura'?0.8:isDeload?0.7:1));
 
-    // Vincoli richiesti: 3-4 uscite/settimana, una uscita lunga (o gara)
-    // nel weekend dove vanno i lavori più lunghi, le infrasettimanali
-    // sempre <=2h e senza ripetute lunghe di soglia.
-    // I formati vengono pescati dalla libreria in workouts.js ruotando
-    // con l'indice di settimana, così non si ripetono identici.
-    var ridesPerWeek = (phase==='Tapering Finale' || phase==='Affilatura') ? 3 : 4;
+    /* Uscite feriali: quelle impostate (2 o 3), ridotte a 2 in
+       Affilatura e Taper. Sempre piu' la lunga della domenica. */
+    var weekdayRides = (phase==='Tapering Finale' || phase==='Affilatura') ? 2 : WEEKDAY_RIDES;
     /* Se la distribuzione non e' misurabile non si prende alcuna
        decisione su quella base: si mantiene la sessione di qualita'. */
     var midweekQuality = !(polarization.available && polarization.polarized === false && polarization.sampleDays > 10);
     var weekIdx = weekNum-1;
+    var usedThisWeek = [];
 
     var daysLeftInWindow = Math.min(7, Math.round((new Date(toDateExclusive+'T12:00')-new Date(cur+'T12:00'))/86400000));
     for (var d=0; d<daysLeftInWindow; d++) {
@@ -337,42 +357,52 @@ function generateFuturePlan(fromDate, toDateExclusive) {
         if (session) { sessions.push(session); continue; }
       }
 
-      if (dow===6) {
-        // Sabato: uscita lunga - qui i lavori più lunghi. In Picco Forma
-        // la simulazione gara viene usata una volta sola, il resto
-        // ruota tra durabilità e lungo+soglia.
-        var wkKey = isDeload ? 'z2long' : pickFromPool(WEEKEND_POOL, phase, weekIdx);
+      if (dow===0) {
+        // Domenica: l'unica uscita lunga (2h30-4h). Qui i lavori a
+        // ritmo e la durability. In Picco Forma la simulazione gara
+        // viene usata una volta sola.
+        var lens = LONG_RIDE_MIN[phase] || LONG_RIDE_MIN['Costruzione'];
+        var longMin = isDeload ? 150 : lens[weekIdx % lens.length];
+        var sunPool = WEEKEND_POOL[phase] || WEEKEND_POOL['Costruzione'];
+        if (raceEmph && typeof weightPoolByEmphasis === 'function') sunPool = weightPoolByEmphasis(sunPool, raceEmph.emphasis);
+        var wkKey = isDeload ? 'z2base' : pickNoRepeat(sunPool, weekIdx, recent.sun.concat(usedThisWeek));
         if (wkKey==='racesim') {
           if (raceProfile && !raceSpecificUsed) { raceSpecificUsed = true; }
           else { wkKey = 'durability'; }
         }
-        session = buildByKey(wkKey, date, weekLabel, CP, Wp, pz, phase, raceProfile);
+        session = toLongRide(buildByKey(wkKey, date, weekLabel, CP, Wp, pz, phase, raceProfile), longMin, CP, pz);
+        remember('sun', wkKey); usedThisWeek.push(wkKey);
       } else if (dow===2) {
-        // Martedì: qualità corta infrasettimanale (sempre <2h); se la
-        // polarizzazione reale è sbilanciata verso l'alta intensità,
+        // Martedi': qualita' BREVE e intensa (VO2max e simili). Se la
+        // polarizzazione reale e' sbilanciata verso l'alta intensita',
         // diventa Z2 per riequilibrare (Seiler 80/20).
         var midPool = (MIDWEEK_QUALITY_POOL[phase] || MIDWEEK_QUALITY_POOL['Costruzione']);
         if (raceEmph && typeof weightPoolByEmphasis === 'function') {
           midPool = weightPoolByEmphasis(midPool, raceEmph.emphasis);
         }
-        session = (midweekQuality && !isDeload)
-          ? buildByKey(midPool[weekIdx % midPool.length], date, weekLabel, CP, Wp, pz, phase, raceProfile)
-          : buildZ2Simple(date, weekLabel, CP, pz, 75, 'Z2 Aerobico');
-      } else if (dow===4 && ridesPerWeek>=3) {
-        // Giovedì: seconda seduta infrasettimanale. In Costruzione ogni
-        // tanto una qualità leggera diversa da quella del martedì,
-        // altrimenti Z2 corto.
-        session = ((phase==='Costruzione' || phase==='Base') && weekIdx%2===1 && !isDeload)
-          ? buildSweetSpot(date, weekLabel, CP, pz, phase, 100)
-          : buildZ2Simple(date, weekLabel, CP, pz, 75, 'Z2 Aerobico');
-      } else if (dow===0 && ridesPerWeek>=4) {
-        // Domenica (solo se 4 uscite/settimana): Z2 breve di scarico
-        session = buildZ2Simple(date, weekLabel, CP, pz, 60, 'Z2 Recupero');
+        if (midweekQuality && !isDeload) {
+          var tKey = pickNoRepeat(midPool, weekIdx, recent.tue.concat(usedThisWeek));
+          session = buildByKey(tKey, date, weekLabel, CP, Wp, pz, phase, raceProfile);
+          remember('tue', tKey); usedThisWeek.push(tKey);
+        } else {
+          session = buildZ2Simple(date, weekLabel, CP, pz, 75, 'Z2 Aerobico');
+        }
+      } else if (dow===4) {
+        // Giovedi': Z2 con sprint (10s / 20s / 30s a rotazione).
+        var litPool = (isDeload ? ['lit10'] : (LIT_SPRINT_POOL[phase] || LIT_SPRINT_POOL['Costruzione']));
+        var hKey = pickNoRepeat(litPool, weekIdx, recent.thu);
+        session = buildByKey(hKey, date, weekLabel, CP, Wp, pz, phase, raceProfile);
+        remember('thu', hKey);
+      } else if (dow===5 && weekdayRides>=3) {
+        // Venerdi' (solo con 3 uscite feriali): bassa intensita'.
+        var fKey = pickNoRepeat(EASY_POOL, weekIdx, recent.fri);
+        session = buildByKey(fKey, date, weekLabel, CP, Wp, pz, phase, raceProfile);
+        remember('fri', fKey);
       } else {
         session = buildOffDay(date, weekLabel);
       }
-      // Sicurezza: nessuna uscita infrasettimanale sopra le 2h.
-      if (dow!==6 && session && session.durMin>120) session.durMin=120;
+      // Sicurezza: nessuna uscita feriale sopra il tetto dichiarato.
+      if (dow!==0 && session && session.type !== 'race' && session.durMin>WEEKDAY_MAX_MIN) session.durMin=WEEKDAY_MAX_MIN;
       sessions.push(session);
     }
 
@@ -392,14 +422,23 @@ function generateFuturePlan(fromDate, toDateExclusive) {
     var fixedTSS = weekSessions.filter(function(x){ return fixedKinds[x.method]; })
                                .reduce(function(s,x){return s+x.tss;},0);
     var actualTSS = adjustable.reduce(function(s,x){return s+x.tss;},0) || 1;
+    /* Con le ore disponibili il carico settimanale ha un massimo: il CTL
+       pianificato non puo' superare quello che questa settimana (+15%
+       di riscalamento) riesce a sostenere. Senza questo limite il piano
+       prometteva un CTL che con 5h30-8h30 a settimana non si raggiunge. */
+    if (phase!=='Tapering Finale' && phase!=='Affilatura' && daysLeftInWindow===7) {
+      var sustainable = (actualTSS*1.15 + fixedTSS) / 7;
+      if (projectedCTL > sustainable) { projectedCTL = sustainable; hoursCapped = true; weeklyTSS = Math.round(projectedCTL*7); }
+    }
     var scale = (weeklyTSS - fixedTSS) / actualTSS;
     scale = Math.max(0.85, Math.min(1.15, scale));
     if (scale>0 && isFinite(scale)) adjustable.forEach(function(s){ s.tss = Math.round(s.tss*scale); });
 
+    if (projectedCTL > plannedCTLMax) plannedCTLMax = projectedCTL;
     cur = addDays(cur, daysLeftInWindow);
     weekNum++;
   }
 
   return {sessions: sessions, meta: {rampRate:rampRate, polarization:polarization, raceProfile:raceProfile,
-          CP:CP, Wp:Wp, raceEmphasis: raceEmph, ctlCeiling: Math.round(ctlCeiling), plannedCTLMax: Math.round(plannedCTLMax), racesPlanned: Object.keys(raceConstraints).filter(function(d){return raceConstraints[d].kind==='race';}).length}};
+          CP:CP, Wp:Wp, raceEmphasis: raceEmph, ctlCeiling: Math.round(ctlCeiling), plannedCTLMax: Math.round(plannedCTLMax), hoursCapped: hoursCapped, weekdayRides: WEEKDAY_RIDES, racesPlanned: Object.keys(raceConstraints).filter(function(d){return raceConstraints[d].kind==='race';}).length}};
 }

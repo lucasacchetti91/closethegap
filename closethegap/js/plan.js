@@ -182,10 +182,14 @@ function renderGoalCard() {
         '<input id="goal-watts" type="number" min="150" max="500" step="1" value="'+GOAL_FTP+'" style="width:90px;"></label>'+
       '<label style="font-size:.65rem;color:var(--tx3);">Data obiettivo<br>'+
         '<input id="goal-date" type="date" value="'+dateVal+'"'+(fromRace?' disabled':'')+'></label>'+
+      '<label style="font-size:.65rem;color:var(--tx3);">Uscite feriali (max 1h30)<br>'+
+        '<select id="weekday-rides"><option value="2"'+(WEEKDAY_RIDES===2?' selected':'')+'>2</option>'+
+        '<option value="3"'+(WEEKDAY_RIDES===3?' selected':'')+'>3</option></select></label>'+
       '<button class="tb tb-acc" onclick="saveGoalFromUI()">Salva</button>'+
       '<button class="tb" onclick="clearGoalFromUI()">Azzera</button>'+
     '</div>'+
-    '<div style="font-size:.66rem;color:var(--tx2);line-height:1.6;">'+srcTxt+'<br>'+wTxt+'</div></div>';
+    '<div style="font-size:.66rem;color:var(--tx2);line-height:1.6;">'+srcTxt+'<br>'+wTxt+'<br>'+
+      'Settimana tipo: mar qualit&agrave; breve, gio Z2 + sprint'+(WEEKDAY_RIDES===3?', ven Z2 facile':'')+', dom uscita lunga 2h30-4h con i lavori a ritmo.</div></div>';
 }
 
 function refreshAfterGoalChange() {
@@ -197,6 +201,8 @@ function refreshAfterGoalChange() {
 function saveGoalFromUI() {
   var w = document.getElementById('goal-watts');
   var d = document.getElementById('goal-date');
+  var r = document.getElementById('weekday-rides');
+  if (r) setWeekdayRides(r.value);
   setGoalOverride(d && !d.disabled ? d.value : (goalOverride && goalOverride.date), w ? w.value : null);
   refreshAfterGoalChange();
 }
@@ -214,6 +220,7 @@ function renderPlanPage() {
       '<strong style="color:var(--acc);">Generazione piano futuro — metodi usati</strong><br>'+
       'CP attuale: <strong>'+meta.CP+'W</strong> · W\': <strong>'+Math.round(meta.Wp/1000)+'kJ</strong> (individualizza tutte le zone)<br>'+
       'Ramp rate applicato: <strong>'+meta.rampRate+' CTL/settimana</strong> (dal tuo storico, clampato 3-8 per sicurezza)<br>'+
+      (meta.hoursCapped ? '<span style="color:var(--yel);">CTL pianificato limitato dalle ore disponibili ('+meta.weekdayRides+' uscite feriali + lunga domenicale).</span><br>' : '')+
       (meta.ctlCeiling ? 'Tetto CTL pianificato: <strong>'+meta.ctlCeiling+'</strong> (massimo storico +10%, euristica prudente)<br>' : '')+
       (meta.polarization ? polarizationText(meta.polarization) : '') +
       (meta.raceProfile ? ('Profilo gare analizzate: <strong>'+meta.raceProfile.count+' gare</strong>, '+meta.raceProfile.avgDurMin+"' medi, decoupling medio "+meta.raceProfile.avgDecoupling+'%') : '');

@@ -148,7 +148,10 @@ var WORKOUT_FOCUS = {
   z2sprints:     {wp: 0.1, cp: 0.5},
   raceattacks:   {wp: 0.7, cp: 0.3},
   pyramid:       {wp: 0.5, cp: 0.5},
-  progressive:   {wp: 0.1, cp: 0.9}
+  progressive:   {wp: 0.1, cp: 0.9},
+  lit10:         {wp: 0.2, cp: 0.0},
+  lit20:         {wp: 0.4, cp: 0.0},
+  lit30:         {wp: 0.6, cp: 0.1}
 };
 
 /* Riordina la rotazione dando piu' spazio ai formati che allenano la
