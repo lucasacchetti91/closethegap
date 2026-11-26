@@ -53,26 +53,20 @@ function makePlan(){
   var td = today();
   resolveGoalDate(); // l'orizzonte del piano segue le gare in calendario
   // Registro storico: solo ciò che è già passato, invariato.
-  var past = HISTORICAL_PLAN.filter(function(p){ return p.date < td && p.date !== GOAL_DATE_CONFIGURED; });
-  // Evento fisso: il giorno della gara obiettivo resta sempre quello
-  // scritto a mano (non va rigenerato).
-  var goalEntry = HISTORICAL_PLAN.find(function(p){ return p.date === GOAL_DATE_CONFIGURED; });
+  var past = HISTORICAL_PLAN.filter(function(p){ return p.date < td; });
   // Tutto il resto (da oggi al giorno prima della gara) è rigenerato
   // sui dati reali.
   /* Genera fino al giorno DOPO l'ultima gara, così anche l'ultima
      riceve la propria voce nel piano. */
-  var horizon = addDays(GOAL_DATE, 1);
+  var horizon = addDays(PLAN_END, 1);
   var gen = generateFuturePlan(td < horizon ? td : horizon, horizon);
   lastPlanGenMeta = gen.meta;
   plan = past.concat(gen.sessions);
-  // La voce fissa dell'obiettivo si aggiunge solo se non l'ha già
-  // generata il modulo gare (evita duplicati sulla stessa data).
-  if (goalEntry && !plan.some(function(p){ return p.date === goalEntry.date; })) plan.push(goalEntry);
   plan.sort(function(a,b){ return a.date.localeCompare(b.date); });
 }
 
 var PHASE_COLORS = {
-  'Costruzione':'#3b82f6', 'Picco Forma':'#f97316',
+  'Base':'#14b8a6', 'Costruzione':'#3b82f6', 'Picco Forma':'#f97316',
   'Affilatura':'#a78bfa', 'Tapering Finale':'#22d46a'
 };
 var showPastSessions = false;
@@ -101,7 +95,7 @@ function renderMacrocycle(weeks, weekKeys) {
   });
 
   var html = '<div class="atp-card">';
-  html += '<div class="ct" style="margin-bottom:12px;">Macrociclo — verso il '+GOAL_DATE.split('-').reverse().join('/')+'</div>';
+  html += '<div class="ct" style="margin-bottom:12px;">Macrociclo — '+(GOAL_DATE ? 'verso il '+GOAL_DATE.split('-').reverse().join('/')+(GOAL_NAME ? ' ('+GOAL_NAME+')' : '') : 'nessun obiettivo impostato: blocco di base di '+DEFAULT_PLAN_WEEKS+' settimane')+'</div>';
 
   html += '<div class="atp-phases">';
   bands.forEach(function(b){
@@ -159,7 +153,60 @@ function togglePastSessions() {
   renderPlanPage();
 }
 
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/* Card "Obiettivo": data e watt della stagione. Se in calendario c'e'
+   una gara A, la data viene da li' (cosi' non ci sono due fonti che si
+   contraddicono); altrimenti si puo' impostare a mano. */
+function renderGoalCard() {
+  var el = document.getElementById('goal-render');
+  if (!el) return;
+  resolveGoalDate();
+  var fromRace = GOAL_SOURCE === 'race-A';
+  var srcTxt = fromRace
+    ? 'Data dalla gara A in calendario: <strong>'+escHtml(GOAL_NAME||'gara')+'</strong> ('+GOAL_DATE.split('-').reverse().join('/')+'). Per cambiarla sposta la gara su Intervals.icu.'
+    : GOAL_SOURCE === 'manual'
+      ? 'Data impostata a mano. Appena segni una gara come A su Intervals.icu, vale quella.'
+      : 'Nessuna gara A in calendario e nessuna data impostata: il piano e\' un blocco di base di '+DEFAULT_PLAN_WEEKS+' settimane che scorre.';
+  var wTxt = GOAL_FTP_IS_DEFAULT
+    ? '<span style="color:var(--yel);">Valore predefinito (+5% sulla soglia attuale): non e\' un tuo obiettivo, impostalo.</span>'
+    : 'Obiettivo impostato da te.';
+  var dateVal = fromRace ? GOAL_DATE : ((goalOverride && goalOverride.date) || '');
+  el.innerHTML = '<div class="card"><div class="ct">Obiettivo stagione</div>'+
+    '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px;">'+
+      '<label style="font-size:.65rem;color:var(--tx3);">FTP obiettivo (W)<br>'+
+        '<input id="goal-watts" type="number" min="150" max="500" step="1" value="'+GOAL_FTP+'" style="width:90px;"></label>'+
+      '<label style="font-size:.65rem;color:var(--tx3);">Data obiettivo<br>'+
+        '<input id="goal-date" type="date" value="'+dateVal+'"'+(fromRace?' disabled':'')+'></label>'+
+      '<button class="tb tb-acc" onclick="saveGoalFromUI()">Salva</button>'+
+      '<button class="tb" onclick="clearGoalFromUI()">Azzera</button>'+
+    '</div>'+
+    '<div style="font-size:.66rem;color:var(--tx2);line-height:1.6;">'+srcTxt+'<br>'+wTxt+'</div></div>';
+}
+
+function refreshAfterGoalChange() {
+  makePlan();
+  try { renderPlanPage(); } catch(e) { console.warn('piano:', e.message); }
+  try { if (typeof renderHome === 'function') renderHome(); } catch(e) {}
+  try { if (typeof renderAnalytics === 'function') renderAnalytics(); } catch(e) {}
+}
+function saveGoalFromUI() {
+  var w = document.getElementById('goal-watts');
+  var d = document.getElementById('goal-date');
+  setGoalOverride(d && !d.disabled ? d.value : (goalOverride && goalOverride.date), w ? w.value : null);
+  refreshAfterGoalChange();
+}
+function clearGoalFromUI() {
+  clearGoalOverride();
+  refreshAfterGoalChange();
+}
+
 function renderPlanPage() {
+  try { renderGoalCard(); } catch(e) { console.warn('obiettivo:', e.message); }
   var meta = lastPlanGenMeta;
   var metaEl = document.getElementById('plan-gen-meta');
   if (metaEl && meta) {
@@ -167,6 +214,7 @@ function renderPlanPage() {
       '<strong style="color:var(--acc);">Generazione piano futuro — metodi usati</strong><br>'+
       'CP attuale: <strong>'+meta.CP+'W</strong> · W\': <strong>'+Math.round(meta.Wp/1000)+'kJ</strong> (individualizza tutte le zone)<br>'+
       'Ramp rate applicato: <strong>'+meta.rampRate+' CTL/settimana</strong> (dal tuo storico, clampato 3-8 per sicurezza)<br>'+
+      (meta.ctlCeiling ? 'Tetto CTL pianificato: <strong>'+meta.ctlCeiling+'</strong> (massimo storico +10%, euristica prudente)<br>' : '')+
       (meta.polarization ? polarizationText(meta.polarization) : '') +
       (meta.raceProfile ? ('Profilo gare analizzate: <strong>'+meta.raceProfile.count+' gare</strong>, '+meta.raceProfile.avgDurMin+"' medi, decoupling medio "+meta.raceProfile.avgDecoupling+'%') : '');
   }

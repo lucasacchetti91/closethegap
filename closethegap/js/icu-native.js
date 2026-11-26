@@ -324,7 +324,10 @@ async function syncICUNativeMetrics(daysBack) {
    quando disponibile. */
 async function syncICUNativeCP() {
   var td = today();
-  var from = SEASON_START;
+  /* Finestra mobile di 120 giorni e non SEASON_START: a inizio stagione
+     (novembre) SEASON_START e' a pochi giorni da oggi e potrebbe non
+     contenere nessun record con il modello CP. */
+  var from = addDays(td, -120);
   var resp = await icuFetch('/wellness?oldest=' + from + '&newest=' + td);
   if (!resp.ok) throw new Error('ICU wellness HTTP ' + resp.status);
   var records = await resp.json();

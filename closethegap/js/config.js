@@ -2,7 +2,7 @@
    domanda "il sito sta servendo i file che ho appena caricato?".
    Compare nella diagnostica e in fondo alla barra laterale, ed e'
    leggibile da console con CTG_BUILD. */
-var CTG_BUILD = '20260910-1309';
+var CTG_BUILD = '20261126-1500';
 
 /* ============================================================
    CONFIG.JS
@@ -10,17 +10,22 @@ var CTG_BUILD = '20260910-1309';
    Nessuna dipendenza da altri moduli - deve essere caricato per primo.
    ============================================================ */
 
-var FTP = 340, LTHR = 180, HR_MAX = 197, WEIGHT_KG = 70.5;
+var FTP = 340, LTHR = 180, HR_MAX = 197, WEIGHT_KG = 72;
 var charts = {}, calDate = new Date(), plan = [];
 
 var ZC = {1:'#4a5168',2:'#22d46a',3:'#fbbf24',4:'#f97316',5:'#ff4d4d',6:'#a78bfa',7:'#ec4899'};
 var ZBADGE = {z1:'bz1',z2:'bz2',z3:'bz3',z4:'bz4',z5:'bz5',z6:'bz5',race:'brace',off:'boff'};
 function zc(z) { return ZC[z] || '#4a5168'; }
 
-/* Inizio della stagione 2026: tutti i caricamenti storici partono da qui,
-   così PMC, progressione eFTP e distribuzioni coprono l'intera stagione
-   invece di una finestra mobile di pochi mesi. */
-var SEASON_START = '2025-11-01';   // stagione in corso (retrocompatibilita')
+/* Inizio della stagione IN CORSO, calcolato dalla data di oggi (una
+   stagione va da novembre a ottobre). Prima era scritto a mano
+   ('2025-11-01') e a ogni novembre andava aggiornato a mano, altrimenti
+   la "stagione corrente" restava ferma a quella vecchia. */
+function seasonStartOf(d) {
+  var y = d.getFullYear();
+  return (d.getMonth() >= 10 ? y : y - 1) + '-11-01';
+}
+var SEASON_START = seasonStartOf(new Date());
 
 /* Da dove parte lo STORICO scaricato. Distinto da SEASON_START: la
    stagione corrente serve per PMC e piano, lo storico per i confronti
@@ -58,9 +63,11 @@ var STRAVA_WORKER = null; // es. 'https://closethegap-strava-proxy.<account>.wor
    vuota per qualche secondo, poi si popola da sola. */
 var RAW = [];
 
-/* bestEfforts: usati dal Critical Power / PDM model. In futuro andrebbero
-   ricalcolati dinamicamente dagli stream reali (best mean power per durata)
-   invece di essere hardcoded - vedi models.js:updateBestEffortsFromActivities() */
+/* bestEfforts: VALORI DI RIPIEGO, usati solo finche' la prima sync non
+   arriva. Appena Intervals.icu risponde, syncICUPowerCurve()
+   (icu-native.js) li sostituisce con la curva di potenza reale e
+   imposta BEST_EFFORTS_SOURCE = 'icu'. Se in diagnostica l'origine e'
+   'hardcoded', stai guardando questi numeri, non i tuoi record. */
 var bestEfforts = [
   {label:'5s',secs:5,watts:919},{label:'15s',secs:15,watts:818},
   {label:'30s',secs:30,watts:702},{label:'1min',secs:60,watts:460},

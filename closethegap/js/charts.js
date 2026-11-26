@@ -198,6 +198,7 @@ function renderAnalytics() {
   try { renderBanister(); } catch(e) { console.warn('banister:',e.message); }
   try { renderDecouple(); } catch(e) { console.warn('decouple:',e.message); }
   try { renderSeasons(); } catch(e) { console.warn('stagioni:',e.message); }
+  try { if (typeof renderDurability === 'function') renderDurability(); } catch(e) { console.warn('durability:',e.message); }
   try { renderFTPProjection(); } catch(e) { console.warn('ftpproj:',e.message); }
   try { renderPMCProjection(); } catch(e) { console.warn('pmcproj:',e.message); }
 
@@ -417,16 +418,17 @@ function fmtSecs(s) {
 
 function renderPDM() {
   var m=pdmModel();
-  var gap=360-m.ftpEst;
+  var gap=GOAL_FTP-m.ftpEst;
   var weeksNeeded=gap>0?Math.ceil(gap/1.5):0;
+  var daysToGoalPdm = GOAL_DATE ? Math.round((new Date(GOAL_DATE+'T12:00')-new Date(today()+'T12:00'))/86400000) : null;
   var daysNeeded=weeksNeeded*7;
   document.getElementById('pdm-ftp').textContent=m.ftpEst+'W';
   document.getElementById('pdm-cp').textContent=m.CP+'W';
   document.getElementById('pdm-eta').textContent=gap>0?daysNeeded+'gg':'Raggiunto';
   document.getElementById('pdm-note').textContent='FTP stimato: '+m.ftpEst+'W (Morton: '+m.ftpMorton+'W · 95% 20min: '+m.ftp20+'W · Pmax neuromuscolare: '+m.Pmax+'W). Gap: '+gap+'W. '+
-    (gap>0?'Al ritmo ~1.5W/sett servono '+weeksNeeded+' sett. '+(daysNeeded<=59?'Obiettivo 19 set raggiungibile!':'Accelerare il carico.'):'Obiettivo 360W raggiunto!');
+    (gap>0?'Al ritmo ~1.5W/sett servono '+weeksNeeded+' sett. '+(daysToGoalPdm==null ? 'Nessuna data obiettivo: impostala nella tab Piano.' : (daysNeeded<=daysToGoalPdm ? 'Obiettivo del '+GOAL_DATE.split('-').reverse().join('/')+' raggiungibile.' : 'Accelerare il carico.')):'Obiettivo '+GOAL_FTP+'W raggiunto!');
   var tPts=[5,15,30,60,120,180,300,480,600,900,1200,1800,2700,3600,5400,7200];
-  var projCP=Math.round(m.CP*(360/Math.max(m.ftpEst,1)));
+  var projCP=Math.round(m.CP*(GOAL_FTP/Math.max(m.ftpEst,1)));
   var projWp=Math.round(m.Wp*1.05);
   /* Stessa correzione del grafico CP: coordinate {x,y} reali su asse
      logaritmico, invece di due array di lunghezza diversa allineati per
@@ -434,7 +436,7 @@ function renderPDM() {
   mkChart('ch-pdm','line',{datasets:[
       {label:'Best Effort '+(typeof BEST_EFFORTS_SOURCE!=='undefined'&&BEST_EFFORTS_SOURCE==='icu'?'(curva reale ICU)':'(valori statici NON verificati)'),data:bestEfforts.filter(function(e){return e.secs<=7200;}).map(function(e){return {x:e.secs,y:e.watts};}),type:'scatter',backgroundColor:'#e8ff47',pointRadius:6,showLine:false},
       {label:'Modello attuale (FTP est. '+m.ftpEst+'W)',data:tPts.map(function(t){return {x:t,y:Math.max(pdmCurve(t,m.CP,m.Wp,m.Pmax),0)};}),borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,.07)',tension:.3,pointRadius:0,fill:true,borderWidth:1.5},
-      {label:'Obiettivo 360W FTP',data:tPts.map(function(t){return {x:t,y:Math.max(pdmCurve(t,projCP,projWp,m.Pmax),0)};}),borderColor:'rgba(232,255,71,.5)',borderDash:[5,4],pointRadius:0,fill:false,borderWidth:1.5},
+      {label:'Obiettivo '+GOAL_FTP+'W FTP'+(GOAL_FTP_IS_DEFAULT?' (default)':''),data:tPts.map(function(t){return {x:t,y:Math.max(pdmCurve(t,projCP,projWp,m.Pmax),0)};}),borderColor:'rgba(232,255,71,.5)',borderDash:[5,4],pointRadius:0,fill:false,borderWidth:1.5},
       {label:'FTP corrente '+FTP+'W',data:[{x:5,y:FTP},{x:7200,y:FTP}],borderColor:'rgba(249,115,22,.4)',borderDash:[3,3],pointRadius:0,borderWidth:1}
   ]},{
     plugins:{tooltip:{callbacks:{label:function(c){ return fmtSecs(c.parsed.x)+' · '+Math.round(c.parsed.y)+'W'; }}}},
@@ -519,8 +521,9 @@ function renderBanister() {
    PROIEZIONE VERSO L'OBIETTIVO
    Due grafici che rispondono a "a che punto sono e dove arrivo se
    seguo il piano":
-   1. Progressione FTP/eFTP storica + proiezione lineare al 19 set,
-      confrontata con la retta necessaria per arrivare a 360W.
+   1. Progressione FTP/eFTP storica + proiezione lineare alla data
+      obiettivo (GOAL_DATE), confrontata con la retta necessaria per
+      arrivare ai watt obiettivo (GOAL_FTP).
    2. Proiezione CTL/ATL/TSB fino al giorno gara usando il TSS
       PIANIFICATO, per verificare di arrivare con la forma giusta.
    ============================================================ */
@@ -562,6 +565,11 @@ function renderFTPProjection() {
   // Regressione lineare sugli ultimi 12 punti (≈3 mesi)
   var recent=hist.slice(-12);
   var n=recent.length;
+  if (!GOAL_DATE) {
+    if (el) el.innerHTML='Nessuna gara A in calendario e nessuna data obiettivo impostata: senza un giorno di arrivo non c\'e\' nulla verso cui proiettare. Imposta un obiettivo nella tab Piano o segna una gara come A su Intervals.icu.';
+    if (charts['ch-ftp-proj']) { charts['ch-ftp-proj'].destroy(); delete charts['ch-ftp-proj']; }
+    return;
+  }
   var t0=new Date(recent[0].date).getTime();
   var xs=recent.map(function(p){return (new Date(p.date).getTime()-t0)/86400000;});
   var ys=recent.map(function(p){return p.ftp;});
@@ -593,8 +601,8 @@ function renderFTPProjection() {
     datasets:[
       {label:'eFTP (storico Intervals.icu)',data:histData.concat(new Array(projLabels.length).fill(null)),borderColor:'#e8ff47',backgroundColor:'rgba(232,255,71,.08)',tension:.3,pointRadius:2,fill:true,borderWidth:1.5},
       {label:'Proiezione al ritmo attuale',data:new Array(histData.length).fill(null).concat(projData),borderColor:'#3b82f6',borderDash:[5,4],tension:.3,pointRadius:0,borderWidth:1.5},
-      {label:'Ritmo necessario per 360W',data:new Array(histData.length).fill(null).concat(needData),borderColor:'#a78bfa',borderDash:[2,3],tension:.3,pointRadius:0,borderWidth:1.5},
-      {label:'Obiettivo 360W',data:labels.concat(projLabels).map(function(){return GOAL_FTP;}),borderColor:'rgba(34,212,106,.35)',pointRadius:0,borderWidth:1}
+      {label:'Ritmo necessario per '+GOAL_FTP+'W',data:new Array(histData.length).fill(null).concat(needData),borderColor:'#a78bfa',borderDash:[2,3],tension:.3,pointRadius:0,borderWidth:1.5},
+      {label:'Obiettivo '+GOAL_FTP+'W',data:labels.concat(projLabels).map(function(){return GOAL_FTP;}),borderColor:'rgba(34,212,106,.35)',pointRadius:0,borderWidth:1}
     ]
   });
 
@@ -615,6 +623,12 @@ function renderPMCProjection() {
   var pmc=computePMC();
   var hist=pmc.history.slice(-60);
   if (!hist.length) return;
+  if (!GOAL_DATE) {
+    var elNo=document.getElementById('pmc-proj-note');
+    if (charts['ch-pmc-proj']) { charts['ch-pmc-proj'].destroy(); delete charts['ch-pmc-proj']; }
+    if (elNo) elNo.innerHTML='Nessuna gara A in calendario e nessuna data obiettivo impostata: la proiezione di forma non ha un giorno di arrivo. Imposta un obiettivo nella tab Piano o segna una gara come A su Intervals.icu.';
+    return;
+  }
   var ctl=pmc.ctl, atl=pmc.atl, pc=ctl, pa=atl;
   var labels=hist.map(function(d){return d.date.slice(5);});
   var ctlS=hist.map(function(d){return d.ctl;});

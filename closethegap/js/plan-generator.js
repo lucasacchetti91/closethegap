@@ -30,25 +30,102 @@
    forma reale.
    ============================================================ */
 
-var GOAL_DATE_CONFIGURED = '2026-09-19'; // obiettivo impostato a mano
-var GOAL_DATE = GOAL_DATE_CONFIGURED;    // effettivo, può essere esteso dalle gare
-var GOAL_FTP = 360;
+/* ------------------------------------------------------------
+   OBIETTIVO DI STAGIONE — unica fonte di verita'.
 
-/* Il piano si generava solo fino alla data obiettivo scritta a mano:
-   qualunque gara successiva veniva semplicemente ignorata, senza
-   avviso. Ora l'orizzonte si estende fino all'ultima gara in
-   calendario, così ogni gara riceve il suo scarico e il suo recupero. */
+   Prima: data e watt erano scritti a mano in tre punti (qui,
+   ui-redesign.js, etichette dei grafici) e GOAL_DATE faceva due mestieri
+   diversi (data dell'obiettivo E fine del piano), quindi con piu' gare
+   in calendario le proiezioni puntavano all'ULTIMA gara invece che alla
+   prossima gara A.
+
+   Ora sono separati:
+     GOAL_DATE  data dell'obiettivo: prossima gara A del calendario
+                Intervals.icu; se non ce n'e', la data impostata a mano;
+                altrimenti null (nessun obiettivo).
+     GOAL_FTP   watt obiettivo: valore impostato a mano, altrimenti un
+                punto di partenza (eFTP/FTP attuale +5%) da correggere.
+     PLAN_END   ultimo giorno coperto dal piano: l'ultima gara in
+                calendario, oppure 12 settimane da oggi se non c'e'
+                nessun obiettivo (blocco di base a scorrimento).
+   ------------------------------------------------------------ */
+var GOAL_STORE_KEY = 'ctg_goal_v1';
+var DEFAULT_PLAN_WEEKS = 12;
+var goalOverride = null;      // {date:'YYYY-MM-DD'|null, watts:number|null}
+var GOAL_DATE = null;
+var GOAL_NAME = null;
+var GOAL_SOURCE = 'none';     // 'race-A' | 'manual' | 'none'
+var GOAL_FTP = 360;           // sovrascritto da resolveGoalDate()
+var GOAL_FTP_IS_DEFAULT = true;
+var PLAN_END = null;
+
+function loadGoalOverride() {
+  try {
+    var raw = localStorage.getItem(GOAL_STORE_KEY);
+    goalOverride = raw ? (JSON.parse(raw) || null) : null;
+  } catch (e) { goalOverride = null; }
+  return goalOverride;
+}
+function setGoalOverride(date, watts) {
+  var ok = /^\d{4}-\d{2}-\d{2}$/.test(date || '');
+  var w = parseInt(watts, 10);
+  goalOverride = {
+    date: ok ? date : null,
+    watts: (isFinite(w) && w > 100 && w < 600) ? w : null
+  };
+  try { localStorage.setItem(GOAL_STORE_KEY, JSON.stringify(goalOverride)); } catch (e) {}
+  return goalOverride;
+}
+function clearGoalOverride() {
+  goalOverride = null;
+  try { localStorage.removeItem(GOAL_STORE_KEY); } catch (e) {}
+}
+
+/* Punto di partenza per i watt obiettivo quando non ne hai impostato
+   uno: +5% sulla soglia attuale. E' un default, non una previsione. */
+function defaultGoalWatts() {
+  var base = (typeof ICU_NATIVE_CP !== 'undefined' && ICU_NATIVE_CP && ICU_NATIVE_CP.eftp) || FTP;
+  return Math.round(base * 1.05 / 5) * 5;
+}
+
 function resolveGoalDate() {
-  GOAL_DATE = GOAL_DATE_CONFIGURED;
-  if (typeof races !== 'undefined' && races.length) {
-    var td = today();
-    var future = races.filter(function(r){ return r.date >= td; });
-    if (future.length) {
-      var last = future[future.length-1].date;
-      if (last > GOAL_DATE) GOAL_DATE = last;
-    }
+  var td = today();
+  var future = (typeof races !== 'undefined' && races ? races : [])
+    .filter(function(r){ return r.date >= td; })
+    .sort(function(a,b){ return a.date.localeCompare(b.date); });
+  var nextA = future.filter(function(r){ return r.priority === 'A'; })[0];
+
+  if (nextA) {
+    GOAL_DATE = nextA.date; GOAL_NAME = nextA.name; GOAL_SOURCE = 'race-A';
+  } else if (goalOverride && goalOverride.date && goalOverride.date >= td) {
+    GOAL_DATE = goalOverride.date; GOAL_NAME = null; GOAL_SOURCE = 'manual';
+  } else {
+    GOAL_DATE = null; GOAL_NAME = null; GOAL_SOURCE = 'none';
   }
+
+  if (goalOverride && goalOverride.watts) { GOAL_FTP = goalOverride.watts; GOAL_FTP_IS_DEFAULT = false; }
+  else { GOAL_FTP = defaultGoalWatts(); GOAL_FTP_IS_DEFAULT = true; }
+
+  var end = GOAL_DATE;
+  if (future.length) {
+    var lastRace = future[future.length - 1].date;
+    if (!end || lastRace > end) end = lastRace;
+  }
+  if (!end) end = addDays(td, DEFAULT_PLAN_WEEKS * 7);
+  PLAN_END = end;
   return GOAL_DATE;
+}
+
+/* Prossimo obiettivo (gara A, o data manuale) a partire da `date`
+   compresa. Serve a datare le fasi: ogni gara A apre il proprio ciclo,
+   invece di misurare tutto contro l'ultima gara del calendario. */
+function nextGoalOnOrAfter(date) {
+  var cands = (typeof races !== 'undefined' && races ? races : [])
+    .filter(function(r){ return r.priority === 'A' && r.date >= date; })
+    .map(function(r){ return r.date; });
+  if (GOAL_SOURCE === 'manual' && GOAL_DATE && GOAL_DATE >= date) cands.push(GOAL_DATE);
+  cands.sort();
+  return cands.length ? cands[0] : null;
 }
 
 function addDays(ds, n) { var d=new Date(ds+'T12:00'); d.setDate(d.getDate()+n); return dateKey(d); }
@@ -161,11 +238,19 @@ function mkBlock(z, l, loW, hiW, CP, durMin) {
    varietà e dimensiona tutto sui tuoi CP/W' reali. */
 
 
+/* Fasi in funzione delle settimane che mancano alla prossima gara A.
+   La fase "Base" (oltre 12 settimane) e' nuova: prima tutto cio' che
+   stava oltre le 4 settimane era "Costruzione", quindi un piano lungo
+   non distingueva volume aerobico da lavoro specifico. Le soglie sono
+   una convenzione di periodizzazione classica (base -> costruzione ->
+   picco -> taper), non un risultato misurato su di te. */
+var BASE_WEEKS_THRESHOLD = 12;
 function phaseForWeeksToGoal(w) {
   if (w<=1) return 'Tapering Finale';
   if (w<=2) return 'Affilatura';
   if (w<=4) return 'Picco Forma';
-  return 'Costruzione';
+  if (w<=BASE_WEEKS_THRESHOLD) return 'Costruzione';
+  return 'Base';
 }
 
 function generateFuturePlan(fromDate, toDateExclusive) {
@@ -177,7 +262,15 @@ function generateFuturePlan(fromDate, toDateExclusive) {
   var raceProfile = raceDemandProfile();
   var pmc = computePMC();
   var projectedCTL = pmc.ctl;
+  /* Tetto al CTL pianificato: massimo storico + 10%. Senza tetto, un
+     piano di 25+ settimane sommava il ramp rate ogni settimana e
+     arrivava a CTL irraggiungibili. Il 10% e' un'euristica prudente,
+     non una soglia fisiologica: se vuoi spingerti oltre, e' una scelta
+     da fare consapevolmente, non un effetto collaterale del calcolo. */
+  var histPeak = pmc.history.reduce(function(m,h){ return Math.max(m, h.ctl||0); }, pmc.ctl || 0);
+  var ctlCeiling = Math.max(histPeak, pmc.ctl, 20) * 1.10;
 
+  var plannedCTLMax = projectedCTL;
   var sessions = [];
   var cur = fromDate;
   var weekNum = 1;
@@ -195,13 +288,27 @@ function generateFuturePlan(fromDate, toDateExclusive) {
   var raceEmph = (typeof activeRaceEmphasis === 'function') ? activeRaceEmphasis() : null;
 
   while (cur < toDateExclusive) {
-    var weeksToGoal = weeksBetweenDates(cur, toDateExclusive);
+    /* La fase si misura contro la PROSSIMA gara A (o l'obiettivo
+       manuale), non contro l'ultima gara del calendario. Senza nessun
+       obiettivo davanti si resta in Base. */
+    var goalForWeek = nextGoalOnOrAfter(cur);
+    var weeksToGoal = goalForWeek ? weeksBetweenDates(cur, addDays(goalForWeek, 1)) : 99;
     var phase = phaseForWeeksToGoal(weeksToGoal);
-    var weekLabel = 'Sett. '+weekNum+' · '+phase;
 
-    var ctlDelta = phase==='Tapering Finale' ? -6 : phase==='Affilatura' ? -1 : rampRate;
+    /* Settimana di scarico ogni 4 (3 di carico + 1), solo nelle fasi
+       lunghe e mai nelle ultime settimane prima dell'obiettivo, dove lo
+       scarico lo fa gia' il taper. Schema 3:1 convenzionale. */
+    var isDeload = (phase==='Base' || phase==='Costruzione') && weekNum%4===0 && weeksToGoal>5;
+    var weekLabel = 'Sett. '+weekNum+' · '+phase+(isDeload ? ' · scarico' : '');
+
+    var ctlDelta;
+    if (phase==='Tapering Finale') ctlDelta = -6;
+    else if (phase==='Affilatura') ctlDelta = -1;
+    else if (isDeload) ctlDelta = -2;
+    else ctlDelta = Math.max(0, Math.min(rampRate, ctlCeiling - projectedCTL));
     projectedCTL = Math.max(10, projectedCTL + ctlDelta);
-    var weeklyTSS = Math.round(projectedCTL * 7 * (phase==='Tapering Finale'?0.55:phase==='Affilatura'?0.8:1));
+    if (projectedCTL > plannedCTLMax) plannedCTLMax = projectedCTL;
+    var weeklyTSS = Math.round(projectedCTL * 7 * (phase==='Tapering Finale'?0.55:phase==='Affilatura'?0.8:isDeload?0.7:1));
 
     // Vincoli richiesti: 3-4 uscite/settimana, una uscita lunga (o gara)
     // nel weekend dove vanno i lavori più lunghi, le infrasettimanali
@@ -234,7 +341,7 @@ function generateFuturePlan(fromDate, toDateExclusive) {
         // Sabato: uscita lunga - qui i lavori più lunghi. In Picco Forma
         // la simulazione gara viene usata una volta sola, il resto
         // ruota tra durabilità e lungo+soglia.
-        var wkKey = pickFromPool(WEEKEND_POOL, phase, weekIdx);
+        var wkKey = isDeload ? 'z2long' : pickFromPool(WEEKEND_POOL, phase, weekIdx);
         if (wkKey==='racesim') {
           if (raceProfile && !raceSpecificUsed) { raceSpecificUsed = true; }
           else { wkKey = 'durability'; }
@@ -248,14 +355,14 @@ function generateFuturePlan(fromDate, toDateExclusive) {
         if (raceEmph && typeof weightPoolByEmphasis === 'function') {
           midPool = weightPoolByEmphasis(midPool, raceEmph.emphasis);
         }
-        session = midweekQuality
+        session = (midweekQuality && !isDeload)
           ? buildByKey(midPool[weekIdx % midPool.length], date, weekLabel, CP, Wp, pz, phase, raceProfile)
           : buildZ2Simple(date, weekLabel, CP, pz, 75, 'Z2 Aerobico');
       } else if (dow===4 && ridesPerWeek>=3) {
         // Giovedì: seconda seduta infrasettimanale. In Costruzione ogni
         // tanto una qualità leggera diversa da quella del martedì,
         // altrimenti Z2 corto.
-        session = (phase==='Costruzione' && weekIdx%2===1)
+        session = ((phase==='Costruzione' || phase==='Base') && weekIdx%2===1 && !isDeload)
           ? buildSweetSpot(date, weekLabel, CP, pz, phase, 100)
           : buildZ2Simple(date, weekLabel, CP, pz, 75, 'Z2 Aerobico');
       } else if (dow===0 && ridesPerWeek>=4) {
@@ -294,5 +401,5 @@ function generateFuturePlan(fromDate, toDateExclusive) {
   }
 
   return {sessions: sessions, meta: {rampRate:rampRate, polarization:polarization, raceProfile:raceProfile,
-          CP:CP, Wp:Wp, raceEmphasis: raceEmph, racesPlanned: Object.keys(raceConstraints).filter(function(d){return raceConstraints[d].kind==='race';}).length}};
+          CP:CP, Wp:Wp, raceEmphasis: raceEmph, ctlCeiling: Math.round(ctlCeiling), plannedCTLMax: Math.round(plannedCTLMax), racesPlanned: Object.keys(raceConstraints).filter(function(d){return raceConstraints[d].kind==='race';}).length}};
 }

@@ -14,22 +14,18 @@ var USER_NAME = 'Luca';
    se sposti la gara su Intervals.icu, la card eroe si aggiorna da sola
    invece di mostrare una data ferma. I valori scritti restano come
    ripiego se i moduli non sono ancora caricati. */
-var GOAL = { watts: 360, date: '2026-09-19' };
+var GOAL = { watts: 360, date: null, name: null };
 
+/* Il blocco GOAL e' solo uno specchio di plan-generator.js
+   (resolveGoalDate): niente piu' valori scritti a mano qui. Se non c'e'
+   nessun obiettivo, date resta null e la card lo dice invece di
+   mostrare una data ferma. */
 function resolveGoal() {
-  /* Difesa sull'ordine di caricamento: renderWeekProgress (definita qui)
-     sovrascrive per hoisting quella di home.js, quindi puo' essere
-     invocata durante il bootstrap PRIMA che questo file abbia eseguito
-     l'assegnazione di GOAL. In quel caso GOAL sarebbe undefined e la
-     pagina Oggi andrebbe in errore. */
-  if (typeof GOAL === 'undefined' || !GOAL) GOAL = { watts: 360, date: '2026-09-19' };
+  if (typeof GOAL === 'undefined' || !GOAL) GOAL = { watts: 360, date: null, name: null };
+  if (typeof resolveGoalDate === 'function') resolveGoalDate();
   if (typeof GOAL_FTP === 'number') GOAL.watts = GOAL_FTP;
-  if (typeof races !== 'undefined' && races && races.length) {
-    var td = (typeof today === 'function') ? today() : new Date().toISOString().slice(0,10);
-    var nextA = races.filter(function(r){ return r.priority === 'A' && r.date >= td; })[0];
-    if (nextA) { GOAL.date = nextA.date; GOAL.name = nextA.name; return GOAL; }
-  }
-  if (typeof GOAL_DATE === 'string' && GOAL_DATE) GOAL.date = GOAL_DATE;
+  GOAL.date = (typeof GOAL_DATE === 'string' && GOAL_DATE) ? GOAL_DATE : null;
+  GOAL.name = (typeof GOAL_NAME === 'string') ? GOAL_NAME : null;
   return GOAL;
 }
 
@@ -56,7 +52,7 @@ function renderHero() {
      Il markup e' stato separato dalla card TSB, quindi qui vanno
      riempiti anche il target, i W/kg, i giorni mancanti e la LTHR,
      che prima non esistevano come campi a se'. */
-  var d = new Date(GOAL.date + 'T12:00');
+  var d = GOAL.date ? new Date(GOAL.date + 'T12:00') : new Date(NaN);
   var validDate = !isNaN(d.getTime());
 
   var target = document.getElementById('gc-target');
@@ -71,6 +67,7 @@ function renderHero() {
   if (lthrEl && typeof LTHR === 'number') lthrEl.textContent = LTHR;
 
   var race = document.getElementById('hero-race');
+  if (race && !validDate) { race.textContent = 'n/d'; race.title = 'Nessun obiettivo impostato'; }
   if (race && validDate) {
     race.textContent = d.getDate() + ' ' +
       d.toLocaleDateString('it', { month: 'short' }).replace('.', '');
@@ -78,6 +75,7 @@ function renderHero() {
   }
 
   var days = document.getElementById('gc-days');
+  if (days && !validDate) days.textContent = '\u2014';
   if (days && validDate) {
     var td = (typeof today === 'function') ? today() : new Date().toISOString().slice(0, 10);
     var n = Math.round((d - new Date(td + 'T12:00')) / 86400000);

@@ -561,6 +561,11 @@ function buildRaceSpecificSession(date, week, CP, pz, raceProfile) {
    continuo, e la tua preferenza e' di fare i lavori lunghi nel giro
    del sabato. */
 var MIDWEEK_QUALITY_POOL = {
+  /* Base: intensita' moderata (sweet spot, progressivi, forza a bassa
+     cadenza) e un solo formato ad alta intensita' per non perdere del
+     tutto lo stimolo VO2max: azzerarlo per mesi e' una scelta, non un
+     default. */
+  'Base':          ['sweetspot','progressive','torque','overunder','seiler4x8','pyramid'],
   'Costruzione':   ['seiler4x8','overunder','ronnestad','progressive','sweetspot','eight3','pyramid','bossi','ronnestad4020','sprints','torque','fivex5fast'],
   'Picco Forma':   ['seiler4x8','raceattacks','norwegian4x4','ronnestad4020','fivex5fast','pyramid','eight3','bossi','sprints','ronnestad','overunder','wprime'],
   'Affilatura':    ['fivex5fast','raceattacks','norwegian4x4','sprints','ronnestad','wprime'],
@@ -568,6 +573,7 @@ var MIDWEEK_QUALITY_POOL = {
 };
 
 var WEEKEND_POOL = {
+  'Base':          ['z2base','sweetspotlong','durability','z2base','z2sprints'],
   'Costruzione':   ['longthreshold','durability','z2sprints','seiler4x16','sweetspotlong'],
   'Picco Forma':   ['durability','racesim','longthreshold','z2sprints','seiler4x16'],
   'Affilatura':    ['longthreshold','durability'],
@@ -599,6 +605,7 @@ function buildByKey(key, date, week, CP, Wp, pz, phase, raceProfile) {
     case 'sweetspotlong': return buildSweetSpot(date, week, CP, pz, phase, 999);
     case 'racesim':       return buildRaceSpecificSession(date, week, CP, pz, raceProfile);
     case 'z2long':        return buildZ2Simple(date, week, CP, pz, 90, 'Z2 Lungo leggero');
+    case 'z2base':        return buildZ2Simple(date, week, CP, pz, 150, 'Z2 Lungo base');
     default:              return buildZ2Simple(date, week, CP, pz, 75, 'Z2 Aerobico');
   }
 }

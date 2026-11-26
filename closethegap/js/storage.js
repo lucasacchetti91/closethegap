@@ -103,6 +103,8 @@ async function bootstrapData() {
   loadDetailCache();
   if (typeof loadRaceTargets === 'function') loadRaceTargets();
   if (typeof loadFormatLog === 'function') loadFormatLog();
+  if (typeof loadGoalOverride === 'function') loadGoalOverride();
+  if (typeof loadDurabilityCache === 'function') loadDurabilityCache();
   renderSyncStatus(savedAt, false);
 
   // Primo disegno immediato con quello che abbiamo (cache o seed RAW).
