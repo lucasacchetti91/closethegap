@@ -153,8 +153,8 @@ setTimeout(async () => {
     (weeks[mon.toISOString().slice(0, 10)] ||= []).push({ ...p, dow });
   });
   const wkKeys = Object.keys(weeks);
-  const overCap = future.filter(p => new Date(p.date + 'T12:00').getDay() !== 6 && p.durMin > 120);
-  check('nessuna uscita infrasettimanale oltre 2h', overCap.length === 0,
+  const overCap = future.filter(p => p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90);
+  check('nessuna uscita feriale oltre 1h30', overCap.length === 0,
     overCap.map(p => p.name + ' ' + p.durMin + 'min').join(', '));
   /* Solo le settimane COMPLETE (7 giorni): la prima e l'ultima del
      periodo generato sono quasi sempre parziali, e contarle darebbe un
@@ -814,8 +814,8 @@ setTimeout(async () => {
   const ceil = win.lastPlanGenMeta.ctlCeiling, cmax = win.lastPlanGenMeta.plannedCTLMax;
   check('il CTL pianificato non supera il tetto (massimo storico +10%)', cmax <= ceil + 1, 'max pianificato ' + cmax + ' vs tetto ' + ceil);
   check('il tetto è davvero vincolante su 24 settimane (senza, il CTL salirebbe di ~5/sett.)', cmax >= ceil - 1, cmax + ' vs ' + ceil);
-  check('uscite infrasettimanali ≤2h anche nelle fasi nuove (gare escluse)',
-    !win.plan.filter(p => p.date > tdR && p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 6 && p.durMin > 120).length);
+  check('uscite feriali ≤1h30 anche nelle fasi nuove (gare escluse)',
+    !win.plan.filter(p => p.date > tdR && p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90).length);
   check('formati Base presenti nei pool',
     win.MIDWEEK_QUALITY_POOL['Base'].length >= 5 && win.WEEKEND_POOL['Base'].length >= 3);
   const baseKeys = [...win.MIDWEEK_QUALITY_POOL['Base'], ...win.WEEKEND_POOL['Base']];
@@ -864,6 +864,55 @@ setTimeout(async () => {
   check('nessun "360W" scritto a mano nelle etichette dei grafici',
     !/Obiettivo 360W|per 360W|gap=360-/.test(fs.readFileSync(path.join(ROOT, 'js', 'charts.js'), 'utf8')));
   check('peso predefinito allineato ai 72 kg', win.WEIGHT_KG === 72 || win.WEIGHT_KG > 30, String(win.WEIGHT_KG));
+
+  /* ---------- Struttura settimanale e varietà ---------- */
+  section('Settimana tipo e varietà');
+  win.races = [{ date: weeksAhead(26), name: 'A struttura', priority: 'A', durMin: 240, tss: 250 }];
+  win.setWeekdayRides(3); win.makePlan();
+  const futS = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25));
+  const dowOf = p => new Date(p.date + 'T12:00').getDay();
+  const rides = futS.filter(p => p.type !== 'off');
+  check('una sola uscita nel weekend (domenica), sabato riposo',
+    !futS.some(p => dowOf(p) === 6 && p.type !== 'off'), futS.filter(p => dowOf(p) === 6 && p.type !== 'off').map(p => p.name).join(','));
+  const longs = rides.filter(p => dowOf(p) === 0);
+  check('la domenica dura 2h30-4h', longs.every(p => p.durMin >= 150 && p.durMin <= 240),
+    longs.filter(p => p.durMin < 150 || p.durMin > 240).map(p => p.name + ' ' + p.durMin).join(', '));
+  check('uscite feriali ≤90\'', rides.filter(p => dowOf(p) !== 0).every(p => p.durMin <= 90),
+    rides.filter(p => dowOf(p) !== 0 && p.durMin > 90).map(p => p.name + ' ' + p.durMin).join(', '));
+  const rhythm = ['sweetspot','seiler4x8','overunder','progressive','torque','seiler4x16','longthreshold','sweetspotlong','durability','race-sim'];
+  check('nessun lavoro a ritmo in settimana', !rides.some(p => dowOf(p) !== 0 && rhythm.indexOf(p.method) >= 0),
+    rides.filter(p => dowOf(p) !== 0 && rhythm.indexOf(p.method) >= 0).map(p => p.date + ' ' + p.name).join(', '));
+  const thu = rides.filter(p => dowOf(p) === 4);
+  check('ogni giovedì è Z2 + sprint', thu.length > 0 && thu.every(p => /^lit/.test(p.method)), thu.map(p => p.method).join(','));
+  check('ruotano tutte e tre le varianti di sprint', ['lit10', 'lit20', 'lit30'].every(k => thu.some(p => p.method === k)));
+  check('con 3 uscite feriali c\'è il venerdì facile', rides.some(p => dowOf(p) === 5 && p.type === 'z2'));
+  const byWeek = {}; rides.forEach(p => (byWeek[p.week] ||= []).push(p.method));
+  const dupWeeks = Object.keys(byWeek).filter(k => { const m = byWeek[k].filter(x => !/^z2|^lit|taper|recovery|race/.test(x)); return new Set(m).size !== m.length; });
+  check('nessun formato di qualità due volte nella stessa settimana', dupWeeks.length === 0, dupWeeks.join(' | '));
+  const tueM = rides.filter(p => dowOf(p) === 2 && p.type !== 'z2').map(p => p.method);
+  const sunM = longs.map(p => p.method);
+  const repeatsWithin = arr => arr.some((m, i) => i > 0 && (m === arr[i - 1] || m === arr[i - 2]) && !/^z2/.test(m));
+  check('martedì: nessun formato ripetuto entro 2 settimane', !repeatsWithin(tueM), tueM.join(','));
+  check('domenica: nessun formato ripetuto entro 2 settimane', !repeatsWithin(sunM), sunM.join(','));
+  const distinct = new Set(rides.map(p => p.name.replace(/ \(lungo.*\)$/, ''))).size;
+  check('varietà: almeno 18 sedute diverse su 24 settimane', distinct >= 18, distinct + ' su ' + rides.length);
+  check('nessun lungo domenicale identico per 3 settimane di fila',
+    !sunM.some((m, i) => i >= 2 && m === sunM[i - 1] && m === sunM[i - 2]));
+  win.setWeekdayRides(2); win.makePlan();
+  const rides2 = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25) && p.type !== 'off');
+  check('con 2 uscite feriali il venerdì è riposo', !rides2.some(p => dowOf(p) === 5));
+  check('setWeekdayRides rifiuta valori diversi da 2 o 3', win.setWeekdayRides(5) === 2);
+  // sprint 30s: protocollo 3x3x30s dentro 90'
+  const l30 = win.buildByKey('lit30', weeksAhead(1), 'x', 347, 29856, win.computePowerZones(), 'Base', null);
+  check('lit30: 9 sprint da 30s in ≤90\'', l30.blocks.filter(b => b.l === '30s').length === 9 && l30.durMin <= 90, l30.durMin + "'");
+  const l10 = win.buildByKey('lit10', weeksAhead(1), 'x', 347, 29856, win.computePowerZones(), 'Tapering Finale', null);
+  check('lit10 in taper: meno sprint', l10.blocks.filter(b => b.l === '10s').length === 5);
+  // toLongRide mette la Z2 prima del lavoro
+  const ss = win.buildByKey('sweetspotlong', weeksAhead(1), 'x', 347, 29856, win.computePowerZones(), 'Base', null);
+  const lr = win.toLongRide(ss, 180, 347, win.computePowerZones());
+  check('toLongRide porta a 180\' con Z2 prima del lavoro', lr.durMin === 180 && lr.blocks[1].l === 'Z2' && lr.tss > ss.tss,
+    lr.durMin + "' " + lr.blocks.slice(0, 3).map(b => b.l).join(','));
+  win.setWeekdayRides(3); win.races = []; win.makePlan();
 
   /* ---------- Durability ---------- */
   section('Durability');
