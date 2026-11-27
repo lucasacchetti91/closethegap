@@ -1,0 +1,71 @@
+/* ============================================================
+   APP-DESKTOP.CSS
+   Vista desktop (> 900px) per le viste di js/app-mobile.js: Oggi,
+   Piano con pannello di dettaglio a destra, Attivita a griglia.
+   Analisi, Calendario e Recupero restano le pagine esistenti,
+   con il solo ritocco di contrasto e icone.
+   ============================================================ */
+
+@media(min-width:901px){
+  :root{
+    --tx2:#aab2c5;      /* era 7,1:1, resta */
+    --tx3:#8a93a8;      /* era 3,1:1 sulle card, ora 5,9:1 */
+    --acc2:#1a1f08;
+  }
+
+  /* ---------- Barra laterale ---------- */
+  .sidebar{width:232px;}
+  .nav-item{min-height:40px;border-radius:10px;gap:12px;font-size:.85rem;}
+  /* redesign.css sostituiva le emoji con quadrati: ora ci sono icone vere */
+  .nav-item::before{display:none!important;}
+  .nav-item .ni{display:inline-flex;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;}
+  .nav-item .ni svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
+  .nav-item.active{background:var(--acc2);color:var(--acc);box-shadow:inset 0 0 0 1px #3a4210;font-weight:600;}
+
+  /* ---------- Viste nuove ---------- */
+  #m-home,#m-plan,#m-acts{display:block;max-width:1320px;margin:0 auto;}
+  #page-plan > :not(.m-only),
+  #page-activities > :not(.m-only){display:none!important;}
+  #page-detail{display:none!important;}
+
+  /* Il titolo e' gia' nella barra superiore; la data/fase resta. */
+  .m-head .m-title{display:none;}
+  .m-head{padding:4px 0 14px;}
+  .m-head .m-ico[aria-label^="Impostazioni"]{display:none;}
+  .m-seg{display:none;}
+  .m-kick{font-size:.72rem;}
+
+  .m-card{padding:18px;}
+  .m-h2{font-size:1.6rem;}
+  .m-prof{height:84px;}
+  .m-kpis b{font-size:1.25rem;}
+  .m-tile b{font-size:1.5rem;}
+
+  /* ---------- Oggi ---------- */
+  .m-cols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:0 20px;align-items:start;}
+  /* sostituiti dalle nuove card: restano i grafici PMC e TSS e l'elenco recenti */
+  #page-home .hero-pair,
+  #page-home .today-card,
+  #page-home .week-strip,
+  #page-home .card:has(#week-progress){display:none!important;}
+  #page-home .home-split{height:auto;margin-top:8px;}
+  #page-home .left-panel,#page-home .right-panel{overflow:visible;padding-right:0;}
+
+  /* ---------- Piano ---------- */
+  .m-pgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px;align-items:start;}
+  .m-pside{position:sticky;top:0;max-height:calc(100vh - 100px);overflow-y:auto;padding-right:4px;}
+  .m-pday{transition:border-color .15s;}
+  .m-pday:hover{border-color:var(--tx3);}
+  .m-pday.sel{border-color:var(--acc);}
+  .m-pday.today.sel{background:var(--acc2);}
+  .m-pside .m-kick{margin:0 0 6px;display:block;}
+
+  /* ---------- Attivita ---------- */
+  .m-alist{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px;align-items:start;}
+  .m-alist .m-card{margin-bottom:0;}
+  #m-acts .m-tiles{max-width:560px;}
+
+  /* ---------- Foglio (obiettivo) al centro ---------- */
+  .m-sheet-box{left:50%;right:auto;bottom:auto;top:50%;transform:translate(-50%,-50%);
+    width:min(600px,92vw);max-height:84vh;border-radius:20px;}
+}
