@@ -23,13 +23,14 @@
 
 /* Cambiando questo numero si invalida tutta la cache precedente.
    Va incrementato quando si vuole forzare la pulizia. */
-const CACHE_VERSION = 'ctg-v3';
+const CACHE_VERSION = 'ctg-v4';
 
 const PRECACHE = [
   '/',
   '/index.html',
   '/css/style.css',
   '/css/redesign.css',
+  '/css/app-mobile.css',
   '/manifest.json'
 ];
 
