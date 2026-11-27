@@ -994,13 +994,28 @@ setTimeout(async () => {
   check('fmtHM', win.fmtHM(75) === '1h15' && win.fmtHM(50) === '50 min' && win.fmtHM(125) === '2h05');
 
   check('index.html: contenitori mobile presenti', ['m-home', 'm-plan', 'm-acts', 'm-detail', 'page-detail'].every(id => win.document.getElementById(id)));
-  check('su schermo largo i contenitori mobile restano vuoti', win.document.getElementById('m-home').innerHTML === '');
+  win.renderHome();
+  const mh = win.document.getElementById('m-home').innerHTML;
+  check('desktop: Oggi disegna scheda allenamento, tile e riepilogo settimana', /Riepilogo settimana/.test(mh) && /m-tile/.test(mh) && /FTP verso obiettivo/.test(mh));
+  win.renderPlanPage();
+  const mp = win.document.getElementById('m-plan').innerHTML;
+  check('desktop: Piano ha griglia settimana + pannello di dettaglio', /m-pgrid/.test(mp) && /id="m-plan-side"/.test(mp));
+  check('desktop: il pannello di dettaglio mostra nutrizione', /Nutrizione/.test(win.document.getElementById('m-plan-side').innerHTML));
   const withBlocks = win.plan.find(p => p.type !== 'off' && p.blocks && p.blocks.length);
   if (withBlocks) {
+    /* desktop: il dettaglio e' il pannello di Piano */
+    win.openSessionDetail(withBlocks.date);
+    const sd = win.document.getElementById('m-plan-side').innerHTML;
+    check('dettaglio desktop: struttura, note e nutrizione nel pannello', /Struttura/.test(sd) && /Nutrizione/.test(sd) && /Note e accortezze/.test(sd));
+    check('dettaglio desktop: apre la pagina Piano, non la pagina dettaglio', win.document.getElementById('page-plan').classList.contains('active') && !win.document.getElementById('page-detail').classList.contains('active'));
+    /* mobile: pagina a se' */
+    const mmOrig = win.matchMedia;
+    win.matchMedia = () => ({ matches: true, addEventListener() {} });
     win.openSessionDetail(withBlocks.date);
     const dh = win.document.getElementById('m-detail').innerHTML;
-    check('dettaglio: struttura, note e nutrizione', /Struttura/.test(dh) && /Nutrizione/.test(dh) && /Note e accortezze/.test(dh));
-    check('dettaglio: la pagina diventa attiva', win.document.getElementById('page-detail').classList.contains('active'));
+    check('dettaglio mobile: struttura, note e nutrizione', /Struttura/.test(dh) && /Nutrizione/.test(dh) && /Note e accortezze/.test(dh));
+    check('dettaglio mobile: la pagina diventa attiva', win.document.getElementById('page-detail').classList.contains('active'));
+    win.matchMedia = mmOrig;
     win.showPage('home');
   } else check('dettaglio: sessione di prova disponibile', false, 'nessuna sessione con blocchi');
 
@@ -1008,7 +1023,9 @@ setTimeout(async () => {
   const mq = mcss.indexOf('@media(max-width:900px)');
   check('css mobile: nascondere la sidebar solo dentro la media query', mq > 0 && mcss.indexOf('.sidebar') > mq);
   check('css mobile: .m-only nascosto di default', /^\s*\.m-only\{display:none;\}/m.test(mcss));
-  check('sw.js mette in cache il css mobile', /app-mobile\.css/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')));
+  check('sw.js mette in cache i css mobile e desktop', /app-mobile\.css/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')) && /app-desktop\.css/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')));
+  const dcss = fs.readFileSync(path.join(ROOT, 'css', 'app-desktop.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  check('css desktop: tutte le regole stanno dentro la media query desktop', /^\s*@media\(min-width:901px\)\{/.test(dcss) && dcss.indexOf('@media', 10) < 0);
 
   console.log('\n' + '═'.repeat(60));
   console.log(failed === 0
