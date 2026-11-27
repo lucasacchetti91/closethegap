@@ -1,14 +1,15 @@
 /* ============================================================
-   APP-MOBILE.JS
-   Layout mobile (<= 900px): Oggi, Piano, Dettaglio allenamento,
-   Analisi, Attivita. Va caricato dopo ui-redesign.js.
+   APP-MOBILE.JS  (viste nuove: mobile e desktop)
+   Oggi, Piano, Dettaglio allenamento, Attivita su ogni larghezza;
+   Analisi a fisarmonica solo su mobile (<= 900px). Va caricato dopo
+   ui-redesign.js.
 
-   PRINCIPIO: il desktop non cambia. Le funzioni di rendering
-   esistenti (renderHome, renderPlanPage, renderActs, renderAnalytics)
-   vengono "avvolte": girano come prima e, solo se lo schermo e'
-   stretto, disegnano in piu' le nuove viste nei contenitori .m-only.
-   Il CSS (css/app-mobile.css) nasconde il vecchio contenuto sotto i
-   900px e mostra quello nuovo.
+   Le funzioni di rendering esistenti (renderHome, renderPlanPage,
+   renderActs, renderAnalytics) vengono "avvolte": girano come prima e
+   poi disegnano le nuove viste nei contenitori #m-*. Il CSS decide la
+   disposizione: css/app-mobile.css sotto i 900 px, css/app-desktop.css
+   sopra. Su desktop il dettaglio allenamento e' un pannello a destra
+   in Piano; su mobile e' una pagina a se'.
 
    Le funzioni pure (fuelPlan, groupBlocks, sessionIF, ...) non
    toccano il DOM e sono coperte da test/test.js.
@@ -370,7 +371,7 @@ function mRenderHome() {
     bar('Ore', ws.dur / 3600, wp.dur / 3600, function (v) { return fmtHM(v * 60); }, 'var(--blu)') +
     '<div class="m-sub">Uscite svolte ' + nDone + ' su ' + wp.sessions + ' · ' + Math.round(ws.km / 1000) + ' km</div></section>';
 
-  host.innerHTML = h + hero + tiles + week + ftpCard + wsum;
+  host.innerHTML = h + '<div class="m-cols"><div class="m-col">' + hero + tiles + week + '</div><div class="m-col">' + ftpCard + wsum + '</div></div>';
 }
 function mOpenDay(ds) {
   var s = plan.find(function (p) { return p.date === ds; });
@@ -417,6 +418,14 @@ function mRenderPlan() {
     '<div><b>' + mon.getDate() + ' - ' + sun.getDate() + ' ' + sun.toLocaleDateString('it', { month: 'short' }).replace('.', '') + '</b><span class="m-sub">TSS ' + wTss + ' · ' + fmtHM(wMin) + '</span></div>' +
     '<button class="m-ico" aria-label="Settimana successiva" onclick="mWeek(1)">' + IC.right + '</button></div>';
 
+  if (!isMobile()) {
+    var okd = M.detailDate && plan.some(function (p) { return p.date === M.detailDate && p.type !== 'off'; });
+    if (!okd) {
+      var dflt = plan.find(function (p) { return p.date === td && p.type !== 'off'; }) ||
+                 plan.find(function (p) { return p.date >= td && p.type !== 'off'; });
+      M.detailDate = dflt ? dflt.date : null;
+    }
+  }
   var cards = '';
   for (var i = 0; i < 7; i++) {
     var d = new Date(mon); d.setDate(mon.getDate() + i);
@@ -431,7 +440,7 @@ function mRenderPlan() {
     else if (ds === td) { st = 'Oggi'; stc = 'acc'; }
     else if (ds < td) { st = 'Non svolto'; stc = 'dim'; }
     else { st = 'Previsto'; stc = 'dim'; }
-    cards += '<button class="m-pday' + (ds === td ? ' today' : '') + '" onclick="openSessionDetail(\'' + ds + '\')">' +
+    cards += '<button class="m-pday' + (ds === td ? ' today' : '') + (!isMobile() && ds === M.detailDate ? ' sel' : '') + '" onclick="openSessionDetail(\'' + ds + '\')">' +
       '<span class="m-dow">' + DOW3[i] + '</span>' +
       '<span class="m-pmain"><b>' + escHtml(s.name) + '</b><span class="m-mono sm">' + fmtHM(s.durMin) + ' · TSS ' + s.tss + '</span><span class="m-mono sm ' + stc + '">' + st + '</span></span>' +
       '<span class="m-mini" aria-hidden="true">' + profileBars(s.blocks, 32) + '</span></button>';
@@ -446,7 +455,10 @@ function mRenderPlan() {
   mStash(['export-status', 'races-render', 'compliance-render', 'plan-gen-meta']);
   host.innerHTML = mHeader(escHtml(phaseChip() || 'Piano di allenamento'), 'Piano',
       '<button class="m-btn" onclick="exportPlanToICU()">' + IC.download + 'Esporta</button>') +
-    '<div id="m-export-slot" class="m-sub"></div>' + mSeg('plan') + macro + nav + '<div class="m-plist">' + cards + '</div>' + goalRow + more;
+    '<div id="m-export-slot" class="m-sub"></div>' + mSeg('plan') + macro +
+    '<div class="m-pgrid"><div class="m-pleft">' + nav + '<div class="m-plist">' + cards + '</div>' + goalRow + more + '</div>' +
+    '<aside class="m-pside" id="m-plan-side" aria-label="Dettaglio allenamento"></aside></div>';
+  if (!isMobile()) mRenderDetail('m-plan-side');
 
   var slot = $m('m-export-slot'), ex = $m('export-status');
   if (slot && ex) slot.appendChild(ex);
@@ -467,6 +479,17 @@ function mWeek(dir) { M.week += dir; mRenderPlan(); }
 /* ---------- DETTAGLIO ALLENAMENTO ---------- */
 
 function openSessionDetail(ds) {
+  if (!isMobile()) {
+    /* desktop: il dettaglio e' il pannello di destra in Piano */
+    M.detailDate = ds;
+    var m0 = mondayOf(0), m1 = new Date(ds + 'T12:00');
+    m1.setDate(m1.getDate() - ((m1.getDay() + 6) % 7));
+    M.week = Math.round((m1 - m0) / 604800000);
+    var act0 = document.querySelector('.page.active');
+    if (!act0 || act0.id !== 'page-plan') showPage('plan');
+    else mRenderPlan();
+    return;
+  }
   var act = document.querySelector('.page.active');
   M.prev = act ? act.id.replace('page-', '') : 'home';
   if (M.prev === 'detail') M.prev = 'plan';
@@ -478,11 +501,13 @@ function openSessionDetail(ds) {
 }
 function closeDetail() { showPage(M.prev || 'home'); }
 
-function mRenderDetail() {
-  var host = $m('m-detail'); if (!host) return;
+function mRenderDetail(hostId) {
+  var side = !!hostId && hostId !== 'm-detail';
+  var host = $m(hostId || 'm-detail'); if (!host) return;
   var s = plan.find(function (p) { return p.date === M.detailDate; });
-  var back = '<div class="m-topbar"><button class="m-ico" aria-label="Indietro" onclick="closeDetail()">' + IC.left + '</button>' +
+  var back = side ? '' : '<div class="m-topbar"><button class="m-ico" aria-label="Indietro" onclick="closeDetail()">' + IC.left + '</button>' +
     '<span class="m-kick">' + (M.detailDate ? new Date(M.detailDate + 'T12:00').toLocaleDateString('it', { weekday: 'short', day: 'numeric', month: 'short' }).replace('.', '') : '') + '</span><span style="width:44px"></span></div>';
+  if (side && M.detailDate) back = '<div class="m-kick">' + new Date(M.detailDate + 'T12:00').toLocaleDateString('it', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div>';
   if (!s) { host.innerHTML = back + '<p class="m-p">Nessun allenamento per questo giorno.</p>'; return; }
 
   var kind = sessionKind(s), ifv = sessionIF(s.blocks), kj = sessionKJ(s.blocks, FTP);
@@ -711,7 +736,7 @@ function mRenderActs() {
     (M.searchOpen ? '<input id="m-act-q" class="m-search" type="search" placeholder="Cerca per nome" value="' + escHtml(M.actSearch) + '" oninput="mActSearch(this.value)">' : '') +
     '<div class="m-tiles"><div class="m-tile"><span class="m-lbl2">Uscite</span><b>' + inMonth.length + '</b></div><div class="m-tile"><span class="m-lbl2">Ore</span><b>' + fmtHM(dur / 60) + '</b></div><div class="m-tile"><span class="m-lbl2">TSS</span><b>' + Math.round(tss) + '</b></div></div>' +
     '<div class="m-fchips">' + chip('all', 'Tutte') + chip('plan', 'Seguite') + chip('free', 'Fuori piano') + chip('race', 'Gare') + '</div>' + legend +
-    (cards || '<p class="m-p">Nessuna attività con questi filtri.</p>');
+    (cards ? '<div class="m-alist">' + cards + '</div>' : '<p class="m-p">Nessuna attività con questi filtri.</p>');
   observeProfiles();
   if (M.searchOpen && document.activeElement && document.activeElement.id !== 'm-act-q') { /* il campo resta nello stato precedente */ }
 }
@@ -730,19 +755,19 @@ function mActSearch(v) {
 /* ---------- Aggancio alle funzioni esistenti ---------- */
 
 (function () {
-  function wrap(name, fn) {
+  function wrap(name, fn, onlyMobile) {
     var orig = window[name];
     if (typeof orig !== 'function') return;
     window[name] = function () {
       var r = orig.apply(this, arguments);
-      if (isMobile()) { try { fn(); } catch (e) { console.warn(name + ' (mobile):', e.message); } }
+      if (!onlyMobile || isMobile()) { try { fn(); } catch (e) { console.warn(name + ' (mobile):', e.message); } }
       return r;
     };
   }
   wrap('renderHome', mRenderHome);
   wrap('renderPlanPage', mRenderPlan);
   wrap('renderActs', mRenderActs);
-  wrap('renderAnalytics', function () { mInitAnalytics(); mRenderAnalyticsHead(); });
+  wrap('renderAnalytics', function () { mInitAnalytics(); mRenderAnalyticsHead(); }, true);
 
   /* La barra di navigazione evidenzia la voce madre: Calendario
      appartiene a Piano, Recupero e Dettaglio a Analisi e Piano. */
@@ -762,9 +787,10 @@ function mActSearch(v) {
     try {
       window.matchMedia('(max-width:900px)').addEventListener('change', function (e) { if (e.matches !== was) location.reload(); });
     } catch (e) {}
+    try { mRenderHome(); mRenderPlan(); mRenderActs(); } catch (e) { console.warn('avvio viste:', e.message); }
     if (!was) return;
     mInitAnalytics();
-    try { mRenderHome(); mRenderPlan(); mRenderActs(); mRenderAnalyticsHead(); } catch (e) { console.warn('avvio mobile:', e.message); }
+    try { mRenderAnalyticsHead(); } catch (e) { console.warn('avvio analisi mobile:', e.message); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
