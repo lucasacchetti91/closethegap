@@ -31,6 +31,7 @@ const PRECACHE = [
   '/css/style.css',
   '/css/redesign.css',
   '/css/app-mobile.css',
+  '/css/app-desktop.css',
   '/manifest.json'
 ];
 
