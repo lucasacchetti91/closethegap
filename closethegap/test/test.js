@@ -29,7 +29,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.join(__dirname, '..');
 const JS_FILES = ['config.js','icu-native.js','metrics.js','models.js','zones.js','workouts.js',
   'plan-generator.js','seasons.js','races.js','race-targets.js','export.js','compliance.js','charts.js','wellness.js','activity-detail.js','durability.js','home.js','plan.js',
-  'calendar.js','activities.js','sync.js','storage.js','diagnostics.js','app.js','ui-redesign.js'];
+  'calendar.js','activities.js','sync.js','storage.js','diagnostics.js','app.js','ui-redesign.js','app-mobile.js'];
 
 let passed = 0, failed = 0;
 const failures = [];
@@ -741,7 +741,9 @@ setTimeout(async () => {
   const css = fs.readFileSync(path.join(ROOT, 'css', 'redesign.css'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '');
   const tabCount = win.document.querySelectorAll('#tabbar button').length;
-  check('tab bar: una voce per ogni pagina', tabCount === 6, tabCount + ' voci');
+  /* Layout mobile v3: quattro voci. Calendario si raggiunge da Piano
+     (controllo segmentato) e Recupero da Analisi. */
+  check('tab bar: quattro voci (Oggi, Piano, Analisi, Attivita)', tabCount === 4, tabCount + ' voci');
   /* REGRESSIONE: la tab bar era fissata a repeat(5,1fr) mentre le voci
      erano diventate 6, e la sesta finiva su una seconda riga. */
   const fixedCols = css.match(/\.tabbar\{[^}]*repeat\((\d+),\s*1fr\)/s);
@@ -954,6 +956,59 @@ setTimeout(async () => {
   check('la card durability dichiara che è un limite inferiore',
     /Limite inferiore/.test(win.document.getElementById('durability-render').innerHTML));
   win.durabilityCache = {};
+
+
+  /* ---------- 12. Layout mobile v3 ---------- */
+  section('Layout mobile v3 (funzioni pure e contenitori)');
+  const bl = (z, l, lo, hi, d) => ({ z, l, lo, hi, d });
+  const g1 = win.groupBlocks([bl(2, 'S', 90, 100, 0.5), bl(2, 'S', 90, 100, 0.5), bl(1, 'R', 50, 60, 3), bl(2, 'S', 90, 100, 0.5)]);
+  check('groupBlocks unisce solo blocchi consecutivi identici', g1.length === 3 && g1[0].n === 2 && g1[2].n === 1, JSON.stringify(g1.map(x => x.n)));
+  check('groupBlocks su array vuoto', win.groupBlocks([]).length === 0 && win.groupBlocks(null).length === 0);
+  const ifz2 = win.sessionIF([bl(2, 'Z2', 60, 70, 60)]);
+  check('IF di un blocco Z2 al 65% e 0,65', Math.abs(ifz2 - 0.65) < 0.001, String(ifz2));
+  check('IF senza blocchi e 0', win.sessionIF([]) === 0);
+  check('kJ: 60 min a 65% di 300 W = 702', win.sessionKJ([bl(2, 'Z2', 60, 70, 60)], 300) === 702, String(win.sessionKJ([bl(2, 'Z2', 60, 70, 60)], 300)));
+
+  check('sessionKind: riposo', win.sessionKind({ type: 'off' }) === 'off' && win.sessionKind(null) === 'off');
+  check('sessionKind: sprint', win.sessionKind({ type: 'z2', durMin: 90, blocks: [bl(2, 'a', 55, 75, 10), bl(6, 'S', 150, 200, 0.5)] }) === 'sprint');
+  check('sessionKind: lungo batte intenso', win.sessionKind({ type: 'z4', durMin: 200, blocks: [bl(5, 'V', 110, 120, 3)] }) === 'long');
+  check('sessionKind: intenso', win.sessionKind({ type: 'z5', durMin: 70, blocks: [bl(5, 'V', 110, 120, 3)] }) === 'hard');
+  check('sessionKind: facile', win.sessionKind({ type: 'z2', durMin: 75, blocks: [bl(2, 'a', 55, 75, 60)] }) === 'easy');
+
+  const fe = win.fuelPlan({ type: 'z2', durMin: 45, blocks: [bl(2, 'a', 55, 75, 45)] }, 72);
+  check('nutrizione: sotto l\'ora facile solo acqua', /Solo acqua/.test(fe.during), fe.during);
+  const fl = win.fuelPlan({ type: 'z2', durMin: 210, blocks: [bl(2, 'a', 55, 75, 210)] }, 72);
+  check('nutrizione: oltre le 2,5 ore 60-90 g/h', /60-90 g\/h/.test(fl.during), fl.during);
+  const fh = win.fuelPlan({ type: 'z5', durMin: 90, blocks: [bl(5, 'V', 110, 120, 20)] }, 72);
+  check('nutrizione: sessione intensa di 90 min 45-60 g/h', /45-60 g\/h/.test(fh.during), fh.during);
+  check('nutrizione: i grammi scalano con il peso', /108 g/.test(fh.pre) && /135 g/.test(win.fuelPlan({ type: 'z5', durMin: 90, blocks: [bl(5, 'V', 110, 120, 20)] }, 90).pre),
+    fh.pre);
+
+  check('note: riposo senza note', win.sessionNotes({ type: 'off' }).length === 0);
+  check('note: la lunga parla di durability', win.sessionNotes({ type: 'z3', durMin: 200, blocks: [bl(3, 'R', 85, 95, 20)] }).some(n => /durability/.test(n)));
+  check('note: include la nota di adattamento', win.sessionNotes({ type: 'z2', durMin: 60, blocks: [bl(2, 'a', 55, 75, 60)], adaptNote: 'NOTA-X' }).indexOf('NOTA-X') >= 0);
+
+  check('zoneOfWatts: confini', win.zoneOfWatts(100, 300) === 1 && win.zoneOfWatts(200, 300) === 2 && win.zoneOfWatts(300, 300) === 4 && win.zoneOfWatts(500, 300) === 6);
+  const pf = win.profileFromWatts(Array.from({ length: 480 }, (_, i) => (i < 240 ? 100 : 300)), 48);
+  check('profileFromWatts: 48 tratti con la media giusta', pf.length === 48 && pf[0] === 100 && pf[47] === 300);
+  check('fmtHM', win.fmtHM(75) === '1h15' && win.fmtHM(50) === '50 min' && win.fmtHM(125) === '2h05');
+
+  check('index.html: contenitori mobile presenti', ['m-home', 'm-plan', 'm-acts', 'm-detail', 'page-detail'].every(id => win.document.getElementById(id)));
+  check('su schermo largo i contenitori mobile restano vuoti', win.document.getElementById('m-home').innerHTML === '');
+  const withBlocks = win.plan.find(p => p.type !== 'off' && p.blocks && p.blocks.length);
+  if (withBlocks) {
+    win.openSessionDetail(withBlocks.date);
+    const dh = win.document.getElementById('m-detail').innerHTML;
+    check('dettaglio: struttura, note e nutrizione', /Struttura/.test(dh) && /Nutrizione/.test(dh) && /Note e accortezze/.test(dh));
+    check('dettaglio: la pagina diventa attiva', win.document.getElementById('page-detail').classList.contains('active'));
+    win.showPage('home');
+  } else check('dettaglio: sessione di prova disponibile', false, 'nessuna sessione con blocchi');
+
+  const mcss = fs.readFileSync(path.join(ROOT, 'css', 'app-mobile.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const mq = mcss.indexOf('@media(max-width:900px)');
+  check('css mobile: nascondere la sidebar solo dentro la media query', mq > 0 && mcss.indexOf('.sidebar') > mq);
+  check('css mobile: .m-only nascosto di default', /^\s*\.m-only\{display:none;\}/m.test(mcss));
+  check('sw.js mette in cache il css mobile', /app-mobile\.css/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')));
 
   console.log('\n' + '═'.repeat(60));
   console.log(failed === 0
