@@ -189,7 +189,44 @@ function renderGoalCard() {
       '<button class="tb" onclick="clearGoalFromUI()">Azzera</button>'+
     '</div>'+
     '<div style="font-size:.66rem;color:var(--tx2);line-height:1.6;">'+srcTxt+'<br>'+wTxt+'<br>'+
-      'Settimana tipo: mar qualit&agrave; breve, gio Z2 + sprint'+(WEEKDAY_RIDES===3?', ven Z2 facile':'')+', dom uscita lunga 2h30-4h con i lavori a ritmo.</div></div>';
+      'Settimana tipo: mar qualit&agrave; breve, gio Z2 + sprint'+(WEEKDAY_RIDES===3?', ven Z2 facile':'')+', dom uscita lunga 2h30-4h con i lavori a ritmo.</div>'+
+    holidaysCardHtml()+'</div>';
+}
+
+/* Festivita' e giorni liberi dei prossimi 5 mesi, con scelta per ciascuno. */
+function holidaysCardHtml() {
+  if (typeof holidaysBetween !== 'function') return '';
+  var from = dateKey(new Date());
+  var to = addDays(from, 150);
+  var list = holidaysBetween(from, to);
+  var rows = list.map(function(h){
+    var dl = new Date(h.date+'T12:00').toLocaleDateString('it',{weekday:'short',day:'2-digit',month:'short'});
+    var m = h.mode;
+    return '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--bd,#232a3b);">'+
+      '<div style="flex:1;min-width:0;font-size:.7rem;"><b>'+escHtml(dl)+'</b> &middot; '+escHtml(h.name)+'</div>'+
+      '<select onchange="saveHolidayFromUI(\''+h.date+'\',this.value)" style="font-size:.7rem;">'+
+        '<option value="free"'+(m==='free'?' selected':'')+'>Libero: uscita lunga</option>'+
+        '<option value="off"'+(m==='off'?' selected':'')+'>Non esco</option>'+
+        '<option value="normal"'+(m==='normal'?' selected':'')+'>Giorno normale</option></select>'+
+      (h.custom ? '<button class="tb" aria-label="Rimuovi" onclick="removeHolidayFromUI(\''+h.date+'\')">&times;</button>' : '')+
+    '</div>';
+  }).join('');
+  return '<div style="margin-top:12px;"><div class="ct" style="margin-bottom:4px;">Festivit&agrave; e giorni liberi</div>'+
+    '<div style="font-size:.66rem;color:var(--tx2);line-height:1.5;margin-bottom:4px;">Nei giorni liberi il piano mette un\'uscita lunga al posto della sessione feriale (pi&ugrave; corta se tocca sabato o luned&igrave;, vicino alla lunga della domenica). Una gara in calendario ha sempre la precedenza.</div>'+
+    (rows || '<div style="font-size:.7rem;color:var(--tx3);">Nessuna festivit&agrave; nei prossimi mesi.</div>')+
+    '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px;">'+
+      '<label style="font-size:.65rem;color:var(--tx3);">Aggiungi giorno libero<br><input id="hol-date" type="date"></label>'+
+      '<label style="font-size:.65rem;color:var(--tx3);">Nome (opz.)<br><input id="hol-name" type="text" maxlength="30" style="width:120px;"></label>'+
+      '<button class="tb tb-acc" onclick="addHolidayFromUI()">Aggiungi</button>'+
+    '</div></div>';
+}
+function saveHolidayFromUI(date, mode) { setHolidayMode(date, mode); refreshAfterGoalChange(); }
+function removeHolidayFromUI(date) { removeCustomFreeDay(date); refreshAfterGoalChange(); }
+function addHolidayFromUI() {
+  var d = document.getElementById('hol-date'), n = document.getElementById('hol-name');
+  if (!d || !d.value) return;
+  addCustomFreeDay(d.value, n ? n.value : '');
+  refreshAfterGoalChange();
 }
 
 function refreshAfterGoalChange() {

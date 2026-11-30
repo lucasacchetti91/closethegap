@@ -78,6 +78,112 @@ function setWeekdayRides(n) {
   return WEEKDAY_RIDES;
 }
 
+/* ---------- Festività e giorni liberi ----------
+   Nei giorni festivi (o liberi) in cui sei a casa il piano mette
+   un'uscita lunga al posto della sessione feriale. Modalita':
+     'free'   = libero, uscita lunga
+     'off'    = non esco (riposo)
+     'normal' = giorno qualunque, nessuna modifica
+   Predefinito: tutte le festività nazionali sono 'free' tranne il 25/12
+   ('off'). Le scelte e i giorni aggiunti a mano stanno in localStorage.
+   Una gara in calendario ha sempre la precedenza. */
+var HOLIDAY_STORE_KEY = 'ctg_holidays_v1';
+var HOLIDAY_DEFAULT_CUSTOM = {'2026-12-07': 'Ponte dell\'Immacolata'};
+var holidayPrefs = {overrides:{}, custom:null};
+
+function easterSunday(y) {
+  var a=y%19, b=Math.floor(y/100), c=y%100, d=Math.floor(b/4), e=b%4,
+      f=Math.floor((b+8)/25), g=Math.floor((b-f+1)/3),
+      h=(19*a+b-d-g+15)%30, i=Math.floor(c/4), k=c%4,
+      l=(32+2*e+2*i-h-k)%7, m=Math.floor((a+11*h+22*l)/451),
+      month=Math.floor((h+l-7*m+114)/31), day=((h+l-7*m+114)%31)+1;
+  return y+'-'+(month<10?'0':'')+month+'-'+(day<10?'0':'')+day;
+}
+function italianHolidays(y) {
+  var fixed = {'01-01':'Capodanno','01-06':'Epifania','04-25':'Festa della Liberazione',
+    '05-01':'Festa del Lavoro','06-02':'Festa della Repubblica','08-15':'Ferragosto',
+    '11-01':'Ognissanti','12-08':'Immacolata','12-25':'Natale','12-26':'Santo Stefano'};
+  var out = {};
+  Object.keys(fixed).forEach(function(k){ out[y+'-'+k] = fixed[k]; });
+  var easter = easterSunday(y);
+  out[easter] = 'Pasqua';
+  out[addDays(easter, 1)] = 'Pasquetta';
+  return out;
+}
+function loadHolidayPrefs() {
+  holidayPrefs = {overrides:{}, custom:null};
+  try {
+    var h = JSON.parse(localStorage.getItem(HOLIDAY_STORE_KEY) || 'null');
+    if (h && typeof h === 'object') {
+      holidayPrefs.overrides = h.overrides || {};
+      holidayPrefs.custom = h.custom || null;
+    }
+  } catch (e) {}
+  return holidayPrefs;
+}
+function saveHolidayPrefs() {
+  try { localStorage.setItem(HOLIDAY_STORE_KEY, JSON.stringify(holidayPrefs)); } catch (e) {}
+}
+function customFreeDays() {
+  return holidayPrefs.custom || HOLIDAY_DEFAULT_CUSTOM;
+}
+function holidayName(date) {
+  var y = parseInt(date.slice(0,4), 10);
+  return italianHolidays(y)[date] || customFreeDays()[date] || null;
+}
+/* null = giorno non festivo e senza scelta. */
+function holidayMode(date) {
+  var o = holidayPrefs.overrides[date];
+  if (o === 'free' || o === 'off' || o === 'normal') return o;
+  if (!holidayName(date)) return null;
+  return date.slice(5) === '12-25' ? 'off' : 'free';
+}
+function setHolidayMode(date, mode) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
+  if (mode !== 'free' && mode !== 'off' && mode !== 'normal') return;
+  holidayPrefs.overrides[date] = mode;
+  saveHolidayPrefs();
+}
+function addCustomFreeDay(date, name) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return false;
+  var c = {}; var cur = customFreeDays();
+  Object.keys(cur).forEach(function(k){ c[k] = cur[k]; });
+  c[date] = (name || '').trim() || 'Giorno libero';
+  holidayPrefs.custom = c;
+  delete holidayPrefs.overrides[date];
+  saveHolidayPrefs();
+  return true;
+}
+function removeCustomFreeDay(date) {
+  var c = {}; var cur = customFreeDays();
+  Object.keys(cur).forEach(function(k){ if (k !== date) c[k] = cur[k]; });
+  holidayPrefs.custom = c;
+  delete holidayPrefs.overrides[date];
+  saveHolidayPrefs();
+}
+/* Giorni festivi o liberi tra due date (incluse), ordinati. */
+function holidaysBetween(from, to) {
+  var out = [], y0 = parseInt(from.slice(0,4),10), y1 = parseInt(to.slice(0,4),10);
+  var all = {};
+  for (var y=y0; y<=y1; y++) { var h = italianHolidays(y); Object.keys(h).forEach(function(k){ all[k]=h[k]; }); }
+  var cu = customFreeDays();
+  Object.keys(cu).forEach(function(k){ all[k] = cu[k]; });
+  Object.keys(all).sort().forEach(function(d){
+    if (d >= from && d <= to) out.push({date:d, name:all[d], mode:holidayMode(d), custom: !!cu[d]});
+  });
+  return out;
+}
+/* Durata dell'uscita lunga di un giorno festivo: piu' corta della
+   domenica (80%, minimo 2h30) e al massimo 2h se tocca un giorno
+   attaccato alla domenica lunga (sab/lun), per non fare due lunghe
+   consecutive. In scarico, Affilatura e Taper resta breve. */
+function holidayLongMin(dow, sundayMin, phase, isDeload) {
+  if (phase==='Tapering Finale') return 90;
+  if (phase==='Affilatura' || isDeload) return 120;
+  if (dow===6 || dow===1) return 120;
+  return Math.min(240, Math.max(150, Math.round(sundayMin*0.8/15)*15));
+}
+
 function loadGoalOverride() {
   try {
     var raw = localStorage.getItem(GOAL_STORE_KEY);
@@ -355,6 +461,43 @@ function generateFuturePlan(fromDate, toDateExclusive) {
         else if (rc.kind === 'taper')    session = buildTaperSession(date, weekLabel, CP, pz, rc);
         else if (rc.kind === 'recovery') session = buildRecoverySession(date, weekLabel, CP, pz, rc);
         if (session) { sessions.push(session); continue; }
+      }
+
+      /* Festività / giorni liberi scelti dall'utente. */
+      var hm = holidayMode(date);
+      var hname = hm ? holidayName(date) : null;
+      if (hm === 'off') {
+        session = buildOffDay(date, weekLabel);
+        session.name = 'Riposo' + (hname ? ' · ' + hname : '');
+        session.holiday = true;
+        sessions.push(session); continue;
+      }
+      if (hm === 'free' && dow !== 0) {
+        var hLens = LONG_RIDE_MIN[phase] || LONG_RIDE_MIN['Costruzione'];
+        var hSun = isDeload ? 150 : hLens[weekIdx % hLens.length];
+        var hMin = holidayLongMin(dow, hSun, phase, isDeload);
+        var hKey;
+        /* Qualita' solo se il giorno prima non c'e' gia' stata un'uscita
+           lunga (es. domenica + lunedi' libero): in quel caso Z2. */
+        var lastS = sessions.length ? sessions[sessions.length-1] : null;
+        var prevLong = !!(lastS && lastS.date === addDays(date, -1) && lastS.durMin >= 100);
+        if (dow===2 && midweekQuality && !isDeload && !prevLong) {
+          hKey = pickNoRepeat((MIDWEEK_QUALITY_POOL[phase] || MIDWEEK_QUALITY_POOL['Costruzione']), weekIdx, recent.tue.concat(usedThisWeek));
+          remember('tue', hKey); usedThisWeek.push(hKey);
+        } else if (dow===4) {
+          hKey = pickNoRepeat(isDeload ? ['lit10'] : (LIT_SPRINT_POOL[phase] || LIT_SPRINT_POOL['Costruzione']), weekIdx, recent.thu);
+          remember('thu', hKey);
+        } else {
+          hKey = null;
+        }
+        session = hKey
+          ? toLongRide(buildByKey(hKey, date, weekLabel, CP, Wp, pz, phase, raceProfile), hMin, CP, pz)
+          : buildZ2Simple(date, weekLabel, CP, pz, hMin, 'Z2 Lungo (giorno libero)');
+        if (session) {
+          session.holiday = true;
+          session.desc = 'Giorno libero' + (hname ? ' (' + hname + ')' : '') + ': uscita lunga al posto della sessione feriale. ' + (session.desc || '');
+        }
+        sessions.push(session); continue;
       }
 
       if (dow===0) {
