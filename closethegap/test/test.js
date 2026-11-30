@@ -153,14 +153,15 @@ setTimeout(async () => {
     (weeks[mon.toISOString().slice(0, 10)] ||= []).push({ ...p, dow });
   });
   const wkKeys = Object.keys(weeks);
-  const overCap = future.filter(p => p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90);
+  const overCap = future.filter(p => p.type !== 'race' && !p.holiday && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90);
   check('nessuna uscita feriale oltre 1h30', overCap.length === 0,
     overCap.map(p => p.name + ' ' + p.durMin + 'min').join(', '));
   /* Solo le settimane COMPLETE (7 giorni): la prima e l'ultima del
      periodo generato sono quasi sempre parziali, e contarle darebbe un
      falso fallimento. */
   const fullWeeks = wkKeys.filter(k => weeks[k].length === 7);
-  const rideCounts = fullWeeks.map(k => weeks[k].filter(s => s.type !== 'off').length);
+  const holWeek = k => weeks[k].some(s => s.holiday);
+  const rideCounts = fullWeeks.filter(k => !holWeek(k)).map(k => weeks[k].filter(s => s.type !== 'off').length);
   check('3-4 uscite nelle settimane complete',
     rideCounts.length === 0 || rideCounts.every(c => c >= 3 && c <= 4),
     rideCounts.length ? 'conteggi: ' + rideCounts.join(',') : 'nessuna settimana completa nell\'orizzonte attuale');
@@ -817,7 +818,7 @@ setTimeout(async () => {
   check('il CTL pianificato non supera il tetto (massimo storico +10%)', cmax <= ceil + 1, 'max pianificato ' + cmax + ' vs tetto ' + ceil);
   check('il tetto è davvero vincolante su 24 settimane (senza, il CTL salirebbe di ~5/sett.)', cmax >= ceil - 1, cmax + ' vs ' + ceil);
   check('uscite feriali ≤1h30 anche nelle fasi nuove (gare escluse)',
-    !win.plan.filter(p => p.date > tdR && p.type !== 'race' && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90).length);
+    !win.plan.filter(p => p.date > tdR && p.type !== 'race' && !p.holiday && new Date(p.date + 'T12:00').getDay() !== 0 && p.durMin > 90).length);
   check('formati Base presenti nei pool',
     win.MIDWEEK_QUALITY_POOL['Base'].length >= 5 && win.WEEKEND_POOL['Base'].length >= 3);
   const baseKeys = [...win.MIDWEEK_QUALITY_POOL['Base'], ...win.WEEKEND_POOL['Base']];
@@ -873,9 +874,9 @@ setTimeout(async () => {
   win.setWeekdayRides(3); win.makePlan();
   const futS = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25));
   const dowOf = p => new Date(p.date + 'T12:00').getDay();
-  const rides = futS.filter(p => p.type !== 'off');
+  const rides = futS.filter(p => p.type !== 'off' && !p.holiday);
   check('una sola uscita nel weekend (domenica), sabato riposo',
-    !futS.some(p => dowOf(p) === 6 && p.type !== 'off'), futS.filter(p => dowOf(p) === 6 && p.type !== 'off').map(p => p.name).join(','));
+    !futS.some(p => dowOf(p) === 6 && p.type !== 'off' && !p.holiday), futS.filter(p => dowOf(p) === 6 && p.type !== 'off' && !p.holiday).map(p => p.name).join(','));
   const longs = rides.filter(p => dowOf(p) === 0);
   check('la domenica dura 2h30-4h', longs.every(p => p.durMin >= 150 && p.durMin <= 240),
     longs.filter(p => p.durMin < 150 || p.durMin > 240).map(p => p.name + ' ' + p.durMin).join(', '));
@@ -901,7 +902,7 @@ setTimeout(async () => {
   check('nessun lungo domenicale identico per 3 settimane di fila',
     !sunM.some((m, i) => i >= 2 && m === sunM[i - 1] && m === sunM[i - 2]));
   win.setWeekdayRides(2); win.makePlan();
-  const rides2 = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25) && p.type !== 'off');
+  const rides2 = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25) && p.type !== 'off' && !p.holiday);
   check('con 2 uscite feriali il venerdì è riposo', !rides2.some(p => dowOf(p) === 5));
   check('setWeekdayRides rifiuta valori diversi da 2 o 3', win.setWeekdayRides(5) === 2);
   // sprint 30s: protocollo 3x3x30s dentro 90'
@@ -915,6 +916,48 @@ setTimeout(async () => {
   check('toLongRide porta a 180\' con Z2 prima del lavoro', lr.durMin === 180 && lr.blocks[1].l === 'Z2' && lr.tss > ss.tss,
     lr.durMin + "' " + lr.blocks.slice(0, 3).map(b => b.l).join(','));
   win.setWeekdayRides(3); win.races = []; win.makePlan();
+
+  /* ---------- Festività e giorni liberi ---------- */
+  section('Festività e giorni liberi');
+  check('Pasqua 2027 = 28 marzo, 2026 = 5 aprile', win.easterSunday(2027) === '2027-03-28' && win.easterSunday(2026) === '2026-04-05');
+  check('festività nazionali: Immacolata, Natale, Santo Stefano, Pasquetta 2027',
+    win.holidayName('2026-12-08') === 'Immacolata' && win.holidayName('2026-12-25') === 'Natale' &&
+    win.holidayName('2026-12-26') === 'Santo Stefano' && win.holidayName('2027-03-29') === 'Pasquetta');
+  check('predefiniti: Natale = non esco, Immacolata = libero, giorno qualunque = null',
+    win.holidayMode('2026-12-25') === 'off' && win.holidayMode('2026-12-08') === 'free' && win.holidayMode('2026-11-18') === null);
+  check('7 dicembre 2026 è un giorno libero predefinito', win.holidayMode('2026-12-07') === 'free');
+  win.holidayPrefs = { overrides: {}, custom: {} };
+  const hdA = win.addDays(weeksAhead(3), 0);
+  let hW = hdA; while (new Date(hW + 'T12:00').getDay() !== 3) hW = win.addDays(hW, 1);   // un mercoledì
+  let hSa = hW; while (new Date(hSa + 'T12:00').getDay() !== 6) hSa = win.addDays(hSa, 1); // sabato
+  win.addCustomFreeDay(hW, 'Test festa');
+  win.addCustomFreeDay(hSa, 'Test sabato');
+  win.races = [{ date: weeksAhead(26), name: 'A festività', priority: 'A', durMin: 240, tss: 250 }];
+  win.makePlan();
+  const hp = d => win.plan.find(p => p.date === d);
+  check('mercoledì libero: uscita lunga ≥2h (di norma riposo)', hp(hW).holiday === true && hp(hW).durMin >= 120 && hp(hW).type !== 'off', hp(hW).name + ' ' + hp(hW).durMin);
+  check('sabato libero (attaccato alla domenica): uscita lunga di 2h', hp(hSa).holiday === true && hp(hSa).durMin === 120, hp(hSa).name + ' ' + hp(hSa).durMin);
+  check('la domenica resta lunga', win.plan.filter(p => dowOf(p) === 0 && p.date > tdR && p.date < weeksAhead(20) && !p.holiday).every(p => p.durMin >= 150));
+  win.setHolidayMode(hW, 'off'); win.makePlan();
+  check('"non esco": riposo con nome della festività', hp(hW).type === 'off' && hp(hW).holiday === true && /Test festa/.test(hp(hW).name));
+  win.setHolidayMode(hW, 'normal'); win.makePlan();
+  check('"giorno normale": come una settimana senza festa (mercoledì riposo)', hp(hW).type === 'off' && !hp(hW).holiday);
+  // martedì libero: la qualità resta, allungata
+  let hTu = weeksAhead(4); while (new Date(hTu + 'T12:00').getDay() !== 2) hTu = win.addDays(hTu, 1);
+  win.addCustomFreeDay(hTu, 'Test martedì'); win.makePlan();
+  check('martedì libero: qualità + volume Z2 (lungo)', hp(hTu).holiday === true && hp(hTu).durMin >= 120 && /lungo/.test(hp(hTu).name), hp(hTu).name + ' ' + hp(hTu).durMin);
+  // una gara nel giorno libero vince sulla festività
+  win.races = [{ date: hSa, name: 'Gara festiva', priority: 'B', durMin: 120, tss: 120 }]; win.makePlan();
+  check('una gara in un giorno libero ha la precedenza', hp(hSa).type === 'race' || hp(hSa).method === 'race', hp(hSa).name + ' / ' + hp(hSa).method);
+  // persistenza
+  win.holidayPrefs = { overrides: {}, custom: null };
+  win.setHolidayMode('2026-12-26', 'off'); win.loadHolidayPrefs();
+  check('le scelte sulle festività si salvano e si ricaricano', win.holidayMode('2026-12-26') === 'off');
+  // scheda impostazioni
+  win.races = []; win.makePlan(); win.renderGoalCard();
+  const goalHtml = win.document.getElementById('goal-render').innerHTML;
+  check('scheda Obiettivo: elenco festività e aggiunta giorno', /Festivit/.test(goalHtml) && /hol-date/.test(goalHtml) && /saveHolidayFromUI/.test(goalHtml));
+  win.localStorage.removeItem('ctg_holidays_v1'); win.loadHolidayPrefs();
 
   /* ---------- Durability ---------- */
   section('Durability');
