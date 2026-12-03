@@ -23,7 +23,7 @@
 
 /* Cambiando questo numero si invalida tutta la cache precedente.
    Va incrementato quando si vuole forzare la pulizia. */
-const CACHE_VERSION = 'ctg-v4';
+const CACHE_VERSION = 'ctg-v5';
 
 const PRECACHE = [
   '/',
