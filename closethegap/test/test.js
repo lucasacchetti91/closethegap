@@ -404,7 +404,8 @@ setTimeout(async () => {
   const CPt = 347, WPt = 29856;
   const formats = ['seiler4x8','seiler4x16','norwegian4x4','eight3','fivex5fast','ronnestad4020',
                    'ronnestad','bossi','fastart','overunder','sweetspot','wprime','torque',
-                   'sprints','z2sprints','raceattacks','pyramid','progressive'];
+                   'sprints','z2sprints','raceattacks','pyramid','progressive',
+                   'billat3030','hidit','sit30','mit','long3x3x30'];
   let allOk = true, detail = [];
   formats.forEach(k => {
     const s = win.buildByKey(k, '2026-09-10', 'Sett.1 · Costruzione', CPt, WPt, pz, 'Costruzione', null);
@@ -917,6 +918,104 @@ setTimeout(async () => {
     lr.durMin + "' " + lr.blocks.slice(0, 3).map(b => b.l).join(','));
   win.setWeekdayRides(3); win.races = []; win.makePlan();
 
+
+  /* ---------- Libreria workout v2 (revisione della letteratura) ---------- */
+  section('Libreria workout v2');
+  const pzL = win.computePowerZones();
+  win.isoHistory = {};
+  const r30 = win.buildByKey('ronnestad', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  const micro30 = r30.blocks.filter(b => b.micro);
+  check('30/15: 3 serie, 3\' tra le serie, recupero dei 15s a 55-65% CP',
+    micro30.length === 3 && r30.blocks.filter(b => b.l === 'Rec').every(b => b.d === 3) && micro30.every(b => b.micro.offPct >= 55 && b.micro.offPct <= 65),
+    micro30.map(b => b.micro.offPct).join(','));
+  check('30/15 senza storico: target di partenza 125-145% CP', micro30[0].micro.onPct >= 125 && micro30[0].micro.onPct <= 145, micro30[0].micro.onPct + '%');
+  // isoOnPower su uno stream sintetico: 39 x (30s a 450W / 15s a 200W) dentro Z2
+  const st = []; for (let i = 0; i < 900; i++) st.push(220);
+  for (let r = 0; r < 39; r++) { for (let i = 0; i < 30; i++) st.push(450); for (let i = 0; i < 15; i++) st.push(200); }
+  for (let i = 0; i < 600; i++) st.push(220);
+  const iso = win.isoOnPower(st, 30, 39);
+  check('isoOnPower ritrova la potenza "on" reale (450W)', Math.abs(iso - 450) <= 3, String(iso));
+  check('isoOnPower: null se lo stream e\' troppo corto', win.isoOnPower([300, 300], 30, 39) === null);
+  win.recordIsoPower('ronnestad-3015', win.addDays(tdR, -7), 452);
+  const r30b = win.buildByKey('ronnestad', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  check('30/15 con storico: il target segue la media reale', r30b.blocks.find(b => b.micro).micro.onPct === Math.round(452 / 347 * 100) && /452W/.test(r30b.desc));
+  win.recordIsoPower('ronnestad-3015', win.addDays(tdR, -6), 900);
+  const r30c = win.buildByKey('ronnestad', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  check('letture anomale limitate al 145% CP', r30c.blocks.find(b => b.micro).micro.onPct <= 145);
+  win.isoHistory = {};
+  const bo = win.buildByKey('bossi', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  const surge = bo.blocks.find(b => b.l === 'Surge'), baseB = bo.blocks.find(b => b.l === 'Base');
+  check('Bossi: 6x5\' con 3 surge per ripetuta, surge ampie (>= +50W o base al 95% CP)',
+    bo.blocks.filter(b => b.l === 'Surge').length === 18 && ((surge.hi - baseB.hi) * 347 / 100 >= 50 || baseB.hi <= 96),
+    (surge.hi - baseB.hi) + ' punti %');
+  const fsA = win.buildByKey('fivex5fast', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  const fs2 = win.buildByKey('fastart', weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null);
+  check('fast-start di 2 minuti (>= 1\'30")', fsA.blocks.filter(b => b.l === 'Start').every(b => b.d >= 1.5) && fs2.blocks.filter(b => b.l === 'Start').every(b => b.d >= 1.5));
+  const tueKeys = ['billat3030', 'hidit', 'sit30'];
+  check('nuovi formati del martedi\' entro i 90\'', tueKeys.every(k => win.buildByKey(k, weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null).durMin <= 90),
+    tueKeys.map(k => k + ' ' + win.buildByKey(k, weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null).durMin).join(', '));
+  const allPoolKeys = [].concat(...Object.values(win.MIDWEEK_QUALITY_POOL), ...Object.values(win.WEEKEND_POOL));
+  check('ogni chiave dei pool ha un costruttore (nessun ripiego su "Z2 Aerobico")',
+    allPoolKeys.every(k => win.buildByKey(k, weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null).name !== 'Z2 Aerobico'),
+    allPoolKeys.filter(k => win.buildByKey(k, weeksAhead(1), 'x', 347, 29856, pzL, 'Costruzione', null).name === 'Z2 Aerobico').join(','));
+  check('4x4 declassato: non piu\' in Base, Picco e Affilatura',
+    ['Base', 'Picco Forma', 'Affilatura'].every(ph => win.MIDWEEK_QUALITY_POOL[ph].indexOf('norwegian4x4') < 0));
+  check('Base domenica: sprint 30s Almquist nel lungo', win.WEEKEND_POOL['Base'].indexOf('long3x3x30') >= 0);
+  check('Costruzione domenica: sessione MIT', win.WEEKEND_POOL['Costruzione'].indexOf('mit') >= 0);
+  win.holidayPrefs = { overrides: {}, custom: {} };
+  win.races = [{ date: weeksAhead(26), name: 'A libreria', priority: 'A', durMin: 240, tss: 250 }];
+  win.setTrainingOpt('strength', true); win.setTrainingOpt('heat', false); win.trainingOpts.blocks = [];
+  win.makePlan();
+  const futL = win.plan.filter(p => p.date > tdR && p.date < weeksAhead(25));
+  const tueL = futL.filter(p => dowOf(p) === 2 && p.type !== 'z2' && !p.holiday).map(p => p.method);
+  const cnt = {}; tueL.forEach(m => cnt[m] = (cnt[m] || 0) + 1);
+  const topM = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+  check('il 30/15 e\' il formato del martedi\' piu\' frequente', topM === 'ronnestad-3015', JSON.stringify(cnt));
+  const s4x8 = futL.filter(p => p.method === 'seiler4x8');
+  check('domenica Seiler 4x8: segnata come intensa e il giovedi\' prima e\' leggero (10s)',
+    s4x8.length === 0 || s4x8.every(p => p.hit && futL.filter(q => q.week === p.week && dowOf(q) === 4 && !q.holiday).every(q => q.method === 'lit10')),
+    s4x8.map(p => p.date).join(','));
+  const strD = futL.filter(p => p.strength);
+  check('forza: presente, solo nei giorni di riposo, mai in scarico', strD.length > 0 && strD.every(p => p.type === 'off' && !/scarico/.test(p.week)),
+    strD.length + ' sedute');
+  check('forza: lun+mer in Base, solo mer di mantenimento dopo',
+    strD.every(p => /Base/.test(p.week) ? [1, 3].indexOf(dowOf(p)) >= 0 : dowOf(p) === 3 && /mantenimento/.test(p.strength.scheme)));
+  check('forza: mai in Affilatura e Taper', !strD.some(p => /Affilatura|Tapering/.test(p.week)));
+  win.setTrainingOpt('strength', false); win.makePlan();
+  check('forza disattivabile', !win.plan.some(p => p.strength));
+  win.setTrainingOpt('heat', true); win.makePlan();
+  const heatS = win.plan.filter(p => p.heat && p.date > tdR);
+  check('calore: flag solo sulle Z2 facili / sprint 10s, mai in taper', heatS.length > 0 &&
+    heatS.every(p => ['z2easy', 'z2cadence', 'lit10'].indexOf(p.method) >= 0 && !/Tapering/.test(p.week)), heatS.length + ' sedute');
+  win.setTrainingOpt('heat', false); win.setTrainingOpt('strength', true);
+  let bStart = weeksAhead(6); while (new Date(bStart + 'T12:00').getDay() !== 1) bStart = win.addDays(bStart, 1);
+  check('blocco HIT aggiunto', win.addTrainingBlock(bStart, 'hit') === true);
+  check('blocco sovrapposto rifiutato', win.addTrainingBlock(win.addDays(bStart, 5), 'mit') === false);
+  win.makePlan();
+  const bLoad = [0, 1, 2, 3, 4, 5, 6].map(i => win.plan.find(p => p.date === win.addDays(bStart, i)));
+  check('blocco HIT: 5 sedute 30/15 in 7 giorni', bLoad.filter(p => p.method === 'ronnestad-3015' && p.block === 'hit').length === 5,
+    bLoad.map(p => p.method).join(','));
+  const bRec = [7, 8, 9, 10, 11, 12].map(i => win.plan.find(p => p.date === win.addDays(bStart, i)));
+  check('dopo il blocco: 6 giorni di recupero attivo (niente sopra Z2, max 60\')',
+    bRec.every(p => p.block === 'rec' && p.durMin <= 60 && (p.blocks || []).every(b => b.z <= 2)), bRec.map(p => p.name + ' ' + p.durMin).join(' | '));
+  check('le sedute del blocco non vengono riscalate', bLoad.filter(p => p.method === 'ronnestad-3015').every(p => p.tss === win.buildBlockHit(p.date, p.week, win.lastPlanGenMeta.CP, win.lastPlanGenMeta.Wp, win.computePowerZones()).tss));
+  win.removeTrainingBlock(bStart);
+  check('blocco MIT: 6 sedute in 7 giorni', win.addTrainingBlock(bStart, 'mit') && (win.makePlan(), [0, 1, 2, 3, 4, 5, 6].map(i => win.plan.find(p => p.date === win.addDays(bStart, i))).filter(p => p.method === 'mit').length === 6));
+  win.races = [{ date: win.addDays(bStart, 2), name: 'Gara nel blocco', priority: 'B', durMin: 120, tss: 120 }]; win.makePlan();
+  const raceDay = win.plan.find(p => p.date === win.addDays(bStart, 2));
+  check('una gara dentro il blocco ha la precedenza', raceDay.type === 'race' || raceDay.method === 'race', raceDay.method);
+  win.trainingOpts.blocks = []; win.saveTrainingOpts(); win.loadTrainingOpts();
+  check('opzioni salvate e ricaricate', win.trainingOpts.strength === true && win.trainingOpts.blocks.length === 0);
+  win.renderGoalCard();
+  const gh = win.document.getElementById('goal-render').innerHTML;
+  check('scheda Obiettivo: moduli forza, calore e blocchi', /opt-strength/.test(gh) && /opt-heat/.test(gh) && /blk-date/.test(gh));
+  check('evidenza dichiarata per i formati principali', ['ronnestad-3015', 'bossi-alternating', 'hidit', 'mit', 'durability', 'torque', 'ronnestad4020'].every(k => win.WORKOUT_EVIDENCE[k]));
+  // durability per intensita'
+  const dw = []; for (let i = 0; i < 3600; i++) dw.push(400); for (let i = 0; i < 3600; i++) dw.push(200);
+  const dr = win.durabilityFromWatts(dw, [0, 1500], [300], 300);
+  check('durability: kJ sopra CP prima della finestra', dr.hi[1500] === 1440 && dr.hi[0] === 0, JSON.stringify(dr.hi));
+  win.holidayPrefs = { overrides: {}, custom: null }; win.races = []; win.makePlan();
+
   /* ---------- Festività e giorni liberi ---------- */
   section('Festività e giorni liberi');
   check('Pasqua 2027 = 28 marzo, 2026 = 5 aprile', win.easterSunday(2027) === '2027-03-28' && win.easterSunday(2026) === '2026-04-05');
@@ -1059,6 +1158,13 @@ setTimeout(async () => {
     check('dettaglio mobile: struttura, note e nutrizione', /Struttura/.test(dh) && /Nutrizione/.test(dh) && /Note e accortezze/.test(dh));
     check('dettaglio mobile: la pagina diventa attiva', win.document.getElementById('page-detail').classList.contains('active'));
     win.matchMedia = mmOrig;
+    const r3015 = win.plan.find(p => p.method === 'ronnestad-3015');
+    if (r3015) { win.openSessionDetail(r3015.date); check('dettaglio: livello di evidenza del formato', /Evidenza alta/.test(win.document.getElementById('m-plan-side').innerHTML)); }
+    const strDay = win.plan.find(p => p.strength);
+    if (strDay) {
+      win.openSessionDetail(strDay.date);
+      check('dettaglio: giorno di forza con esercizi', /Forza in palestra/.test(win.document.getElementById('m-plan-side').innerHTML) && /squat/.test(win.document.getElementById('m-plan-side').innerHTML));
+    } else check('dettaglio: giorno di forza disponibile', false);
     win.showPage('home');
   } else check('dettaglio: sessione di prova disponibile', false, 'nessuna sessione con blocchi');
 
