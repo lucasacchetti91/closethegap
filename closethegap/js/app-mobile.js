@@ -315,7 +315,11 @@ function mRenderHome() {
     (days != null ? '<span class="m-sub">Gara A tra ' + days + ' gg</span>' : '') + '</div>');
 
   var hero;
-  if (!s || s.type === 'off') {
+  if (s && s.type === 'off' && s.strength) {
+    hero = '<section class="m-card m-hero"><div class="m-lbl">Oggi niente bici</div><div class="m-h2">Forza in palestra</div>' +
+      '<p class="m-p">' + escHtml(s.strength.scheme) + ' · ' + escHtml(STRENGTH_EXERCISES.join(', ')) + '</p>' +
+      '<button class="m-cta" onclick="openSessionDetail(\'' + s.date + '\')">Dettaglio seduta' + IC.right + '</button></section>';
+  } else if (!s || s.type === 'off') {
     hero = '<section class="m-card m-hero"><div class="m-lbl">Allenamento di oggi</div><div class="m-h2">Riposo</div>' +
       '<p class="m-p">Nessuna uscita in programma. Il recupero fa parte del piano.</p></section>';
   } else {
@@ -375,7 +379,7 @@ function mRenderHome() {
 }
 function mOpenDay(ds) {
   var s = plan.find(function (p) { return p.date === ds; });
-  if (s && s.type !== 'off') openSessionDetail(ds);
+  if (s && (s.type !== 'off' || s.strength)) openSessionDetail(ds);
 }
 
 /* ---------- PIANO ---------- */
@@ -419,7 +423,7 @@ function mRenderPlan() {
     '<button class="m-ico" aria-label="Settimana successiva" onclick="mWeek(1)">' + IC.right + '</button></div>';
 
   if (!isMobile()) {
-    var okd = M.detailDate && plan.some(function (p) { return p.date === M.detailDate && p.type !== 'off'; });
+    var okd = M.detailDate && plan.some(function (p) { return p.date === M.detailDate && (p.type !== 'off' || p.strength); });
     if (!okd) {
       var dflt = plan.find(function (p) { return p.date === td && p.type !== 'off'; }) ||
                  plan.find(function (p) { return p.date >= td && p.type !== 'off'; });
@@ -431,6 +435,10 @@ function mRenderPlan() {
     var d = new Date(mon); d.setDate(mon.getDate() + i);
     var ds = dateKey(d), s = plan.find(function (p) { return p.date === ds; });
     var act = activities.filter(function (a) { return a.date === ds; });
+    if (s && s.type === 'off' && s.strength && !act.length) {
+      cards += '<button class="m-pday rest' + (!isMobile() && ds === M.detailDate ? ' sel' : '') + '" onclick="openSessionDetail(\'' + ds + '\')"><span class="m-dow">' + DOW3[i] + '</span><span class="m-restl">Forza in palestra · ' + escHtml(s.strength.scheme) + '</span></button>';
+      continue;
+    }
     if (!s || s.type === 'off') {
       cards += '<div class="m-pday rest"><span class="m-dow">' + DOW3[i] + '</span><span class="m-restl">' + (act.length ? 'Uscita libera · ' + act.reduce(function (n, a) { return n + calcTSS(a); }, 0) + ' TSS' : 'Riposo') + '</span></div>';
       continue;
@@ -509,10 +517,20 @@ function mRenderDetail(hostId) {
     '<span class="m-kick">' + (M.detailDate ? new Date(M.detailDate + 'T12:00').toLocaleDateString('it', { weekday: 'short', day: 'numeric', month: 'short' }).replace('.', '') : '') + '</span><span style="width:44px"></span></div>';
   if (side && M.detailDate) back = '<div class="m-kick">' + new Date(M.detailDate + 'T12:00').toLocaleDateString('it', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div>';
   if (!s) { host.innerHTML = back + '<p class="m-p">Nessun allenamento per questo giorno.</p>'; return; }
+  if (s.type === 'off' && s.strength) {
+    host.innerHTML = back + '<h1 class="m-title">Forza in palestra</h1><div class="m-chips"><span class="m-chip acc">' + escHtml(phaseOf(s.week)) + '</span>' +
+      '<span class="m-chip">' + escHtml(s.strength.scheme) + '</span><span class="m-chip">Evidenza alta</span></div>' +
+      '<section class="m-card"><b class="m-h3">Seduta</b><p class="m-p">' + escHtml(s.desc) + '</p></section>';
+    return;
+  }
 
   var kind = sessionKind(s), ifv = sessionIF(s.blocks), kj = sessionKJ(s.blocks, FTP);
   var chips = '<span class="m-chip acc">' + escHtml(phaseOf(s.week)) + '</span><span class="m-chip">' + KIND_LABEL[kind] + '</span>';
   var act = activities.filter(function (a) { return a.date === s.date; });
+  var ev = (typeof WORKOUT_EVIDENCE !== 'undefined') ? WORKOUT_EVIDENCE[s.method] : null;
+  if (ev) chips += '<span class="m-chip">Evidenza ' + ev.lvl + '</span>';
+  if (s.heat) chips += '<span class="m-chip">Calore</span>';
+  if (s.block) chips += '<span class="m-chip">' + (s.block === 'rec' ? 'Recupero post-blocco' : 'Blocco ' + s.block.toUpperCase()) + '</span>';
   if (act.length) chips += '<span class="m-chip grn">Svolto · ' + act.reduce(function (n, a) { return n + calcTSS(a); }, 0) + ' TSS</span>';
 
   var head = '<h1 class="m-title">' + escHtml(s.name) + '</h1><div class="m-chips">' + chips + '</div>';
@@ -520,7 +538,8 @@ function mRenderDetail(hostId) {
     '<div class="m-kpis four"><div><b>' + fmtHM(s.durMin) + '</b><span>Durata</span></div><div><b>' + s.tss + '</b><span>TSS</span></div>' +
     '<div><b>' + (ifv ? ifv.toFixed(2) : '—') + '</b><span>IF stimato</span></div><div><b>' + kj + '</b><span>kJ</span></div></div></section>';
 
-  var goal = s.desc ? '<section class="m-card"><b class="m-h3">Obiettivo della sessione</b><p class="m-p">' + escHtml(s.desc) + '</p></section>' : '';
+  var goal = s.desc ? '<section class="m-card"><b class="m-h3">Obiettivo della sessione</b><p class="m-p">' + escHtml(s.desc) + '</p>' +
+    (ev ? '<div class="m-sub">Evidenza ' + ev.lvl + ': ' + escHtml(ev.txt) + '</div>' : '') + '</section>' : '';
 
   var rows = groupBlocks(s.blocks).map(function (g) {
     var b = g.b, lo = Math.round(b.lo * FTP / 100), hi = Math.round(b.hi * FTP / 100);
@@ -673,6 +692,7 @@ async function pumpActQueue() {
       try {
         var s = await fetchICUActivityStreams(id, ['watts']);
         actProfiles[id] = (s && Array.isArray(s.watts) && s.watts.length > 60) ? profileFromWatts(s.watts, 48) : null;
+        if (s && Array.isArray(s.watts)) measureIsoFromActivity(id, s.watts);
         saveActProfiles();
       } catch (e) { actProfiles[id] = null; }
       fillProfile(id);
@@ -680,6 +700,21 @@ async function pumpActQueue() {
       pumpActQueue();
     })(id);
   }
+}
+/* Se l'attivita' corrisponde a una sessione isoeffort pianificata (30/15,
+   40/20, 30/30), misura la potenza media reale dei tratti "on" e la
+   usa come riferimento per la prossima sessione dello stesso formato. */
+function measureIsoFromActivity(id, watts) {
+  if (typeof ISO_KEYS === 'undefined' || typeof isoOnPower !== 'function') return null;
+  var a = activities.find(function (x) { return icuIdOf(x) === id; });
+  if (!a) return null;
+  var p = plan.find(function (x) { return x.date === a.date && ISO_KEYS[x.method]; });
+  if (!p) return null;
+  var k = ISO_KEYS[p.method], n = 0;
+  (p.blocks || []).forEach(function (b) { if (b.micro) n += Math.round(b.d * 60 / (b.micro.onSec + b.micro.offSec)); });
+  var w = isoOnPower(watts, k.on, n || k.reps);
+  if (w) recordIsoPower(p.method, a.date, w);
+  return w;
 }
 function observeProfiles() {
   var slots = document.querySelectorAll('.m-aprof-slot[data-icu]');

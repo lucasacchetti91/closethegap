@@ -45,15 +45,24 @@ function saveDurabilityCache() {
    { kj: totale, res: { '<livelloKJ>': { '<durata>': watt|null } } }.
    Una finestra conta solo se l'energia accumulata PRIMA del suo inizio
    e' almeno il livello richiesto, e se sta tutta dentro l'uscita. */
-function durabilityFromWatts(watts, levelsKJ, durs) {
+function durabilityFromWatts(watts, levelsKJ, durs, cp) {
   levelsKJ = levelsKJ || DURABILITY_KJ_LEVELS;
   durs = durs || DURABILITY_DURS;
   var n = (watts && watts.length) || 0;
-  var out = { kj: 0, res: {} };
+  var out = { kj: 0, res: {}, hi: {} };
   if (!n) return out;
 
-  var pre = new Float64Array(n + 1);
-  for (var i = 0; i < n; i++) pre[i + 1] = pre[i] + (watts[i] > 0 ? watts[i] : 0);
+  /* Conta anche COME sono stati spesi i kJ: lo stesso lavoro sopra CP
+     affatica molto piu' di quello a bassa intensita' (Spragg 2024,
+     revisione sistematica 2025). `hi[L]` = kJ spesi sopra CP prima che
+     l'accumulo raggiunga il livello L. */
+  cp = cp || ((typeof FTP === 'number' && FTP > 0) ? FTP : 0);
+  var pre = new Float64Array(n + 1), preHi = new Float64Array(n + 1);
+  for (var i = 0; i < n; i++) {
+    var w = watts[i] > 0 ? watts[i] : 0;
+    pre[i + 1] = pre[i] + w;
+    preHi[i + 1] = preHi[i] + (cp && w > cp ? w : 0);
+  }
   out.kj = Math.round(pre[n] / 1000);
 
   levelsKJ.forEach(function (L) {
@@ -64,6 +73,7 @@ function durabilityFromWatts(watts, levelsKJ, durs) {
     else {
       for (var k = 0; k <= n; k++) { if (pre[k] / 1000 >= L) { startIdx = k; break; } }
     }
+    out.hi[L] = startIdx >= 0 ? Math.round(preHi[startIdx] / 1000) : null;
     durs.forEach(function (d) {
       var best = null;
       if (startIdx >= 0) {
@@ -108,7 +118,7 @@ function durabilitySummary() {
       ids.forEach(function (id) {
         var c = durabilityCache[id];
         var v = c.res && c.res[L] ? c.res[L][d] : null;
-        if (v != null && (top === null || v > top.watts)) top = { watts: v, date: c.date };
+        if (v != null && (top === null || v > top.watts)) top = { watts: v, date: c.date, hi: c.hi ? c.hi[L] : null };
       });
       best[L][d] = top;
     });
@@ -132,7 +142,7 @@ function durabilitySummary() {
 }
 
 async function computeDurability(onProgress) {
-  var cands = durabilityCandidates().filter(function (a) { return !durabilityCache[icuIdOf(a)]; })
+  var cands = durabilityCandidates().filter(function (a) { return !durabilityFresh(icuIdOf(a)); })
     .slice(0, DURABILITY_MAX_RIDES_PER_RUN);
   var done = 0, failed = 0;
   for (var i = 0; i < cands.length; i++) {
@@ -143,7 +153,7 @@ async function computeDurability(onProgress) {
       if (!w || w.length < 600) { durabilityCache[id] = { date: a.date, kj: 0, res: {} }; }
       else {
         var r = durabilityFromWatts(w);
-        durabilityCache[id] = { date: a.date, kj: r.kj, res: r.res };
+        durabilityCache[id] = { date: a.date, kj: r.kj, res: r.res, hi: r.hi };
       }
       done++;
     } catch (e) {
@@ -153,8 +163,11 @@ async function computeDurability(onProgress) {
     saveDurabilityCache();
     if (onProgress) onProgress(i + 1, cands.length);
   }
-  return { done: done, failed: failed, remaining: durabilityCandidates().filter(function (a) { return !durabilityCache[icuIdOf(a)]; }).length };
+  return { done: done, failed: failed, remaining: durabilityCandidates().filter(function (a) { return !durabilityFresh(icuIdOf(a)); }).length };
 }
+
+/* In cache e gia' con il dato "kJ sopra FTP" (le voci vecchie vengono rianalizzate). */
+function durabilityFresh(id) { var c = durabilityCache[id]; return !!(c && (c.hi || c.kj === 0)); }
 
 function durabilityLabel(secs) { return Math.round(secs / 60) + '\''; }
 
@@ -163,7 +176,7 @@ function renderDurability() {
   if (!el) return;
   var sum = durabilitySummary();
   var cands = durabilityCandidates();
-  var pending = cands.filter(function (a) { return !durabilityCache[icuIdOf(a)]; }).length;
+  var pending = cands.filter(function (a) { return !durabilityFresh(icuIdOf(a)); }).length;
 
   var html = '<div class="card"><div class="ct">Durability — potenza dopo lavoro accumulato</div>';
   if (!sum.rides) {
@@ -181,7 +194,8 @@ function renderDurability() {
         var b = sum.best[L][d], r = sum.refs[d];
         if (!b) { html += '<td style="color:var(--tx3);">n/d</td>'; return; }
         var pct = r ? ' <span style="color:var(--tx3);">(' + Math.round(b.watts / r.watts * 100) + '%)</span>' : '';
-        html += '<td><strong>' + b.watts + 'W</strong>' + pct + '</td>';
+        var hiTxt = (L && b.hi != null) ? '<br><span style="color:var(--tx3);font-size:.62rem;">' + b.hi + ' kJ sopra FTP prima</span>' : '';
+        html += '<td><strong>' + b.watts + 'W</strong>' + pct + hiTxt + '</td>';
       });
       html += '</tr>';
     });
@@ -191,7 +205,8 @@ function renderDurability() {
     }).filter(Boolean).join(' · ');
     html += '<div style="font-size:.64rem;color:var(--tx3);margin-top:8px;line-height:1.6;">'+
       'Percentuale rispetto al tuo best da fresco: ' + (refTxt || 'riferimento non disponibile (sincronizza la curva di potenza)') + '.<br>'+
-      sum.rides + ' uscite analizzate (ultimi ' + DURABILITY_WINDOW_DAYS + ' giorni), si riporta il migliore valore per cella.</div>';
+      sum.rides + ' uscite analizzate (ultimi ' + DURABILITY_WINDOW_DAYS + ' giorni), si riporta il migliore valore per cella. '+
+      'I "kJ sopra FTP" dicono quanto del lavoro accumulato era intenso: a parita\' di kJ, piu\' lavoro sopra soglia affatica di piu\'. Le uscite analizzate prima di questo aggiornamento vengono rianalizzate per avere il dato.</div>';
   }
   html += '<div style="font-size:.64rem;color:var(--yel);margin-top:8px;line-height:1.6;">'+
     'Limite inferiore, non una misura di capacita\': se dopo molti kJ non hai provato a spingere, il valore e\' basso senza che la durability lo sia. '+

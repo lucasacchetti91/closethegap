@@ -190,7 +190,7 @@ function renderGoalCard() {
     '</div>'+
     '<div style="font-size:.66rem;color:var(--tx2);line-height:1.6;">'+srcTxt+'<br>'+wTxt+'<br>'+
       'Settimana tipo: mar qualit&agrave; breve, gio Z2 + sprint'+(WEEKDAY_RIDES===3?', ven Z2 facile':'')+', dom uscita lunga 2h30-4h con i lavori a ritmo.</div>'+
-    holidaysCardHtml()+'</div>';
+    holidaysCardHtml()+modulesCardHtml()+'</div>';
 }
 
 /* Festivita' e giorni liberi dei prossimi 5 mesi, con scelta per ciascuno. */
@@ -219,6 +219,42 @@ function holidaysCardHtml() {
       '<label style="font-size:.65rem;color:var(--tx3);">Nome (opz.)<br><input id="hol-name" type="text" maxlength="30" style="width:120px;"></label>'+
       '<button class="tb tb-acc" onclick="addHolidayFromUI()">Aggiungi</button>'+
     '</div></div>';
+}
+/* Moduli: forza, calore, settimane a blocco. */
+function modulesCardHtml() {
+  if (typeof trainingOpts === 'undefined') return '';
+  var o = trainingOpts;
+  var blocks = o.blocks.map(function (b) {
+    var dl = new Date(b.start + 'T12:00').toLocaleDateString('it', {day: '2-digit', month: 'short', year: 'numeric'});
+    return '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--bd,#232a3b);font-size:.7rem;">' +
+      '<div style="flex:1;"><b>Blocco ' + b.kind.toUpperCase() + '</b> dal ' + escHtml(dl) + ' (7 giorni + 6 di recupero)</div>' +
+      '<button class="tb" aria-label="Rimuovi blocco" onclick="removeBlockFromUI(\'' + b.start + '\')">&times;</button></div>';
+  }).join('');
+  return '<div style="margin-top:14px;"><div class="ct" style="margin-bottom:4px;">Moduli complementari</div>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:.7rem;margin:6px 0;"><input type="checkbox" id="opt-strength"' + (o.strength ? ' checked' : '') + ' onchange="saveModuleFromUI(\'strength\',this.checked)">' +
+      '<span><b>Forza in palestra</b> - lun e mer in Base, mer di mantenimento in Costruzione e Picco, mai in scarico, Affilatura e Taper. Evidenza alta per la durability.</span></label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start;font-size:.7rem;margin:6px 0;"><input type="checkbox" id="opt-heat"' + (o.heat ? ' checked' : '') + ' onchange="saveModuleFromUI(\'heat\',this.checked)">' +
+      '<span><b>Allenamento al calore</b> - le Z2 facili di gio/ven diventano sedute al caldo. Serve un ambiente caldo o una tuta termica: attivalo solo se puoi farlo.</span></label>' +
+    '<div class="ct" style="margin:10px 0 4px;">Settimane a blocco (ferie)</div>' +
+    '<div style="font-size:.66rem;color:var(--tx2);line-height:1.5;margin-bottom:4px;">Solo quando sei libero tutti i giorni. HIT: 5 sedute 30/15 in 7 giorni (Rønnestad). MIT: 6 sedute 5-7x10-12\' a RPE 14-15 (Mølmen 2025). Dopo: 6 giorni di recupero attivo. Al massimo uno ogni 4-8 settimane.</div>' +
+    (blocks || '<div style="font-size:.7rem;color:var(--tx3);">Nessun blocco programmato.</div>') +
+    '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px;">' +
+      '<label style="font-size:.65rem;color:var(--tx3);">Inizio<br><input id="blk-date" type="date"></label>' +
+      '<label style="font-size:.65rem;color:var(--tx3);">Tipo<br><select id="blk-kind"><option value="hit">HIT</option><option value="mit">MIT</option></select></label>' +
+      '<button class="tb tb-acc" onclick="addBlockFromUI()">Aggiungi blocco</button>' +
+      '<span id="blk-msg" style="font-size:.65rem;color:var(--yel);"></span>' +
+    '</div></div>';
+}
+function saveModuleFromUI(name, val) { setTrainingOpt(name, val); refreshAfterGoalChange(); }
+function removeBlockFromUI(start) { removeTrainingBlock(start); refreshAfterGoalChange(); }
+function addBlockFromUI() {
+  var d = document.getElementById('blk-date'), k = document.getElementById('blk-kind');
+  if (!d || !d.value) return;
+  if (!addTrainingBlock(d.value, k ? k.value : 'hit')) {
+    var m = document.getElementById('blk-msg'); if (m) m.textContent = 'Si sovrappone a un altro blocco.';
+    return;
+  }
+  refreshAfterGoalChange();
 }
 function saveHolidayFromUI(date, mode) { setHolidayMode(date, mode); refreshAfterGoalChange(); }
 function removeHolidayFromUI(date) { removeCustomFreeDay(date); refreshAfterGoalChange(); }

@@ -184,6 +184,89 @@ function holidayLongMin(dow, sundayMin, phase, isDeload) {
   return Math.min(240, Math.max(150, Math.round(sundayMin*0.8/15)*15));
 }
 
+/* ---------- Moduli opzionali: forza, calore, settimane a blocco ----------
+   strength: forza in palestra nei giorni di riposo (2/sett in Base,
+             1/sett di mantenimento in Costruzione e Picco).
+   heat:     flag "calore" sulle Z2 facili (giovedi'/venerdi'): non e'
+             un workout ma un modificatore (Rønnestad 2021-2022).
+   blocks:   settimane speciali a blocco HIT o MIT, da attivare solo
+             quando sei libero ogni giorno (ferie): 7 giorni di blocco
+             + 6 di recupero attivo. Hanno la precedenza su festivita'
+             e settimana tipo, ma non sulle gare. */
+var TRAINING_OPTS_KEY = 'ctg_training_opts_v1';
+var trainingOpts = {strength: true, heat: false, blocks: []};
+function loadTrainingOpts() {
+  trainingOpts = {strength: true, heat: false, blocks: []};
+  try {
+    var o = JSON.parse(localStorage.getItem(TRAINING_OPTS_KEY) || 'null');
+    if (o && typeof o === 'object') {
+      if (typeof o.strength === 'boolean') trainingOpts.strength = o.strength;
+      if (typeof o.heat === 'boolean') trainingOpts.heat = o.heat;
+      if (Array.isArray(o.blocks)) trainingOpts.blocks = o.blocks.filter(function (b) {
+        return b && /^\d{4}-\d{2}-\d{2}$/.test(b.start) && (b.kind === 'hit' || b.kind === 'mit');
+      });
+    }
+  } catch (e) {}
+  return trainingOpts;
+}
+function saveTrainingOpts() {
+  try { localStorage.setItem(TRAINING_OPTS_KEY, JSON.stringify(trainingOpts)); } catch (e) {}
+}
+function setTrainingOpt(name, val) {
+  if (name !== 'strength' && name !== 'heat') return;
+  trainingOpts[name] = !!val; saveTrainingOpts();
+}
+function addTrainingBlock(start, kind) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '') || (kind !== 'hit' && kind !== 'mit')) return false;
+  /* due blocchi non possono sovrapporsi (13 giorni ciascuno) */
+  var clash = trainingOpts.blocks.some(function (b) { return Math.abs(daysBetweenKeys(b.start, start)) < 13; });
+  if (clash) return false;
+  trainingOpts.blocks.push({start: start, kind: kind});
+  trainingOpts.blocks.sort(function (a, b) { return a.start.localeCompare(b.start); });
+  saveTrainingOpts();
+  return true;
+}
+function removeTrainingBlock(start) {
+  trainingOpts.blocks = trainingOpts.blocks.filter(function (b) { return b.start !== start; });
+  saveTrainingOpts();
+}
+function daysBetweenKeys(a, b) {
+  return Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 86400000);
+}
+/* null oppure {kind, part:'load'|'rec', idx} */
+function blockDayInfo(date) {
+  for (var i = 0; i < trainingOpts.blocks.length; i++) {
+    var b = trainingOpts.blocks[i], d = daysBetweenKeys(b.start, date);
+    if (d >= 0 && d < 7) return {kind: b.kind, part: 'load', idx: d};
+    if (d >= 7 && d < 13) return {kind: b.kind, part: 'rec', idx: d - 7};
+  }
+  return null;
+}
+var BLOCK_PATTERN = {hit: ['H', 'H', 'E', 'H', 'H', 'E', 'H'], mit: ['M', 'M', 'M', 'E', 'M', 'M', 'M']};
+function buildBlockDay(info, date, weekLabel, CP, Wp, pz) {
+  var s;
+  if (info.part === 'rec') {
+    if (info.idx % 2 === 0) {
+      s = buildZ2Simple(date, weekLabel, CP, pz, 60, 'Recupero attivo post-blocco');
+      s.desc = 'Dopo il blocco ' + info.kind.toUpperCase() + ': 6 giorni di recupero attivo, gli adattamenti arrivano adesso. ' + s.desc;
+    } else {
+      s = buildOffDay(date, weekLabel);
+      s.name = 'Riposo post-blocco';
+    }
+    s.block = 'rec';
+    return s;
+  }
+  var code = BLOCK_PATTERN[info.kind][info.idx];
+  if (code === 'E') {
+    s = buildZ2Simple(date, weekLabel, CP, pz, 60, 'Z2 facile (blocco)');
+    s.block = info.kind;
+    return s;
+  }
+  if (code === 'H') return buildBlockHit(date, weekLabel, CP, Wp, pz);
+  var n = BLOCK_PATTERN.mit.slice(0, info.idx + 1).filter(function (c) { return c === 'M'; }).length;
+  return buildBlockMit(date, weekLabel, CP, n);
+}
+
 function loadGoalOverride() {
   try {
     var raw = localStorage.getItem(GOAL_STORE_KEY);
@@ -463,6 +546,13 @@ function generateFuturePlan(fromDate, toDateExclusive) {
         if (session) { sessions.push(session); continue; }
       }
 
+      /* Settimane a blocco (ferie): prima di festivita' e settimana tipo. */
+      var bInfo = blockDayInfo(date);
+      if (bInfo) {
+        session = buildBlockDay(bInfo, date, weekLabel, CP, Wp, pz);
+        if (session) { sessions.push(session); continue; }
+      }
+
       /* Festività / giorni liberi scelti dall'utente. */
       var hm = holidayMode(date);
       var hname = hm ? holidayName(date) : null;
@@ -544,6 +634,25 @@ function generateFuturePlan(fromDate, toDateExclusive) {
       } else {
         session = buildOffDay(date, weekLabel);
       }
+      /* Forza in palestra nei giorni di riposo: lun+mer in Base (non in
+         scarico), solo mer di mantenimento in Costruzione e Picco. */
+      if (trainingOpts.strength && session && session.type === 'off' && !isDeload) {
+        var sDays = phase === 'Base' ? [1, 3] : (phase === 'Costruzione' || phase === 'Picco Forma') ? [3] : [];
+        if (sDays.indexOf(dow) >= 0) {
+          var sp = strengthPrescription(weekNum, phase !== 'Base');
+          session.name = 'Forza in palestra';
+          session.desc = sp.desc;
+          session.strength = sp;
+        }
+      }
+      /* Flag calore sulle Z2 facili: modificatore, non workout. */
+      if (trainingOpts.heat && session && phase !== 'Tapering Finale' &&
+          (session.method === 'z2easy' || session.method === 'z2cadence' || session.method === 'lit10')) {
+        session.heat = true;
+        session.desc = 'CALORE: fai questa uscita al caldo (rulli in ambiente caldo o con giacca/tuta termica), 50-60\' alla stessa potenza; ' +
+          'bevi molto e fermati se hai giramenti di testa o la FC sale oltre la Z2. Studi: 5 sedute a settimana per 5 settimane (+2,5% di emoglobina), ' +
+          'con 1-3 sedute a settimana la dose e\' da mantenimento. ' + session.desc;
+      }
       // Sicurezza: nessuna uscita feriale sopra il tetto dichiarato.
       if (dow!==0 && session && session.type !== 'race' && session.durMin>WEEKDAY_MAX_MIN) session.durMin=WEEKDAY_MAX_MIN;
       sessions.push(session);
@@ -556,13 +665,28 @@ function generateFuturePlan(fromDate, toDateExclusive) {
        settimanale non è raggiungibile con questa struttura, è giusto
        che resti non raggiunto: la struttura viene prima del numero. */
     var weekSessions = sessions.slice(-daysLeftInWindow);
+    /* Seiler 4x8 la domenica = seconda seduta intensa della settimana:
+       il giovedi' diventa la variante leggera (10s). */
+    var sun4x8 = weekSessions.filter(function (x) { return x.method === 'seiler4x8'; })[0];
+    if (sun4x8) {
+      sun4x8.hit = true;
+      for (var wi = 0; wi < weekSessions.length; wi++) {
+        var ws = weekSessions[wi];
+        if ((ws.method === 'lit30' || ws.method === 'lit20') && ws.date < sun4x8.date && !ws.holiday) {
+          var light = buildByKey('lit10', ws.date, ws.week, CP, Wp, pz, phase, raceProfile);
+          light.desc = 'Settimana con il Seiler 4x8 domenica: giovedi\' leggero. ' + light.desc;
+          var gi = sessions.indexOf(ws);
+          sessions[gi] = light; weekSessions[wi] = light;
+        }
+      }
+    }
     /* Gara, scarico e recupero NON vengono riscalati: il carico di una
        gara è quello che è, e uno scarico riscalato all'insù smetterebbe
        di essere uno scarico. Il riscalamento agisce solo sulle sessioni
        di allenamento vere e proprie. */
     var fixedKinds = {race:1, taper:1, recovery:1};
-    var adjustable = weekSessions.filter(function(x){ return !fixedKinds[x.method]; });
-    var fixedTSS = weekSessions.filter(function(x){ return fixedKinds[x.method]; })
+    var adjustable = weekSessions.filter(function(x){ return !fixedKinds[x.method] && !x.block; });
+    var fixedTSS = weekSessions.filter(function(x){ return fixedKinds[x.method] || x.block; })
                                .reduce(function(s,x){return s+x.tss;},0);
     var actualTSS = adjustable.reduce(function(s,x){return s+x.tss;},0) || 1;
     /* Con le ore disponibili il carico settimanale ha un massimo: il CTL

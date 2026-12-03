@@ -106,6 +106,8 @@ async function bootstrapData() {
   if (typeof loadGoalOverride === 'function') loadGoalOverride();
   if (typeof loadAvailability === 'function') loadAvailability();
   if (typeof loadHolidayPrefs === 'function') loadHolidayPrefs();
+  if (typeof loadTrainingOpts === 'function') loadTrainingOpts();
+  if (typeof loadIsoHistory === 'function') loadIsoHistory();
   if (typeof loadDurabilityCache === 'function') loadDurabilityCache();
   renderSyncStatus(savedAt, false);
 
